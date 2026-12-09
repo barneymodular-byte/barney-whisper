@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Barney · Módulo de voz</title>
+<meta name="description" content="Cómo se ha construido el módulo de transcripción de voz de Barney, paso a paso.">
+<style>
+  :root{
+    --bg:#f6f5f1; --card:#ffffff; --ink:#1c1b22; --muted:#5f5d6b; --line:#e3e0d8;
+    --accent:#4b3fd1; --accent-soft:#ecebfd; --groq:#e5532d; --groq-soft:#fdeee9;
+    --ok:#1f8a5b; --ok-soft:#e5f5ee; --warn:#b4610b; --warn-soft:#fdf2e3;
+    --term:#0d0d10; --radius:14px;
+    --mono: ui-monospace, "Cascadia Code", Consolas, "SF Mono", Menlo, monospace;
+    --sans: "Segoe UI", system-ui, -apple-system, Roboto, Helvetica, Arial, sans-serif;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.65 var(--sans)}
+  a{color:var(--accent)}
+  code{font-family:var(--mono);font-size:.88em;background:#ece9e1;padding:.1em .35em;border-radius:5px}
+  pre{font-family:var(--mono);font-size:14px;background:var(--term);color:#e9e9ee;padding:14px 16px;border-radius:10px;overflow-x:auto;margin:12px 0}
+  pre .c{color:#7d7d8c}
+
+  /* Cabecera */
+  header.hero{background:var(--ink);color:#fff;padding:56px 24px 64px}
+  .hero-in{max-width:1100px;margin:0 auto}
+  .tag{display:inline-block;font:600 13px/1 var(--sans);letter-spacing:.06em;text-transform:uppercase;color:#bdb7ff;border:1px solid #4a4566;padding:7px 11px;border-radius:999px}
+  .hero h1{font-size:clamp(36px,6vw,60px);line-height:1.05;margin:18px 0 14px;letter-spacing:-.02em}
+  .hero h1 span{color:#a79fff}
+  .hero p.lead{font-size:19px;color:#cfccdc;max-width:720px;margin:0}
+  .meta{margin-top:22px;color:#9b98ad;font-size:15px}
+
+  /* Flujo */
+  .flow{display:flex;flex-wrap:wrap;align-items:stretch;gap:10px;margin-top:36px}
+  .node{background:#26242f;border:1px solid #3a3746;border-radius:12px;padding:12px 14px;min-width:120px;flex:1}
+  .node b{display:block;font-size:15px}
+  .node small{color:#a8a5b8;font-size:13px}
+  .arrow{align-self:center;color:#6f6a8a;font-size:22px}
+  .split{display:flex;flex-direction:column;gap:8px;flex:1.3}
+  .node.groq{border-color:var(--groq);background:#2e211d}
+  .node.local{border-color:#6f66e8;background:#211f35}
+
+  /* Diseño general */
+  .wrap{max-width:1100px;margin:0 auto;padding:0 24px;display:grid;grid-template-columns:220px 1fr;gap:48px}
+  nav.side{position:sticky;top:24px;align-self:start;padding-top:48px;font-size:15px}
+  nav.side a{display:block;color:var(--muted);text-decoration:none;padding:6px 0 6px 12px;border-left:2px solid var(--line)}
+  nav.side a:hover{color:var(--accent);border-left-color:var(--accent)}
+  nav.side a.sub{padding-left:24px;font-size:14px}
+  main{padding:48px 0 80px;min-width:0}
+  section{margin-bottom:64px;scroll-margin-top:24px}
+  h2{font-size:30px;letter-spacing:-.01em;margin:0 0 8px}
+  h3{font-size:21px;margin:36px 0 6px}
+  .kicker{color:var(--accent);font-weight:700;font-size:13px;letter-spacing:.08em;text-transform:uppercase}
+  p{margin:10px 0}
+
+  /* Tarjetas de opciones */
+  .options{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:20px 0}
+  .opt{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:18px}
+  .opt h4{margin:0 0 6px;font-size:17px}
+  .opt p{font-size:15px;color:var(--muted);margin:6px 0}
+  .opt .verdict{display:inline-block;font-size:13px;font-weight:700;padding:4px 9px;border-radius:999px;margin-top:6px}
+  .no{background:#f3e9e9;color:#9a2e2e}
+  .alt{background:var(--accent-soft);color:var(--accent)}
+  .yes{background:var(--groq-soft);color:var(--groq)}
+  .opt.chosen{border:2px solid var(--groq)}
+
+  .callout{background:var(--card);border-left:4px solid var(--accent);border-radius:0 var(--radius) var(--radius) 0;padding:14px 18px;margin:18px 0}
+  .callout.ok{border-left-color:var(--ok);background:var(--ok-soft)}
+  .callout.warn{border-left-color:var(--warn);background:var(--warn-soft)}
+
+  /* Pasos */
+  .step{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:26px 26px 18px;margin:20px 0}
+  .step-head{display:flex;gap:14px;align-items:center;margin-bottom:6px}
+  .num{flex:none;width:40px;height:40px;border-radius:50%;background:var(--accent);color:#fff;display:grid;place-items:center;font-weight:800}
+  .step-head h3{margin:0}
+  figure{margin:14px 0}
+  figure a{display:block}
+  figure img{display:block;max-width:100%;height:auto;border-radius:8px;border:1px solid #2a2a30;background:var(--term)}
+  figure.light img{border-color:var(--line);background:#fff}
+  figcaption{font-size:14px;color:var(--muted);margin-top:6px}
+  .shots{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+
+  /* Tabla */
+  table{width:100%;border-collapse:collapse;background:var(--card);border-radius:var(--radius);overflow:hidden;border:1px solid var(--line);font-size:15px;margin:14px 0}
+  th,td{text-align:left;padding:11px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{background:#efede7;font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+  tr:last-child td{border-bottom:0}
+  .big{font-size:26px;font-weight:800;letter-spacing:-.01em}
+
+  /* Problemas */
+  details{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);margin:12px 0;padding:0 20px}
+  summary{cursor:pointer;padding:16px 0;font-weight:700;list-style:none;display:flex;gap:12px;align-items:baseline}
+  summary::-webkit-details-marker{display:none}
+  summary .n{color:var(--warn);font-family:var(--mono)}
+  summary::after{content:"+";margin-left:auto;color:var(--muted);font-weight:400;font-size:22px;line-height:1}
+  details[open] summary::after{content:"–"}
+  details .body{padding-bottom:16px}
+  .lbl{font-weight:700;font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-top:12px}
+
+  /* Prueba */
+  .try{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:18px}
+  .tcard{border:2px dashed var(--line);border-radius:var(--radius);padding:22px;background:var(--card);position:relative}
+  .tcard h4{margin:0 0 4px;font-size:19px}
+  .tcard .badge{position:absolute;top:16px;right:16px;font-size:12px;font-weight:700;padding:4px 9px;border-radius:999px;background:#efede7;color:var(--muted)}
+  .mic{margin-top:16px;width:100%;padding:16px;border-radius:12px;border:0;font:700 16px var(--sans);color:#fff;cursor:not-allowed;opacity:.45}
+  .tcard.g .mic{background:var(--groq)} .tcard.l .mic{background:var(--accent)}
+  .out{margin-top:12px;font-family:var(--mono);font-size:14px;background:#f1efe9;border-radius:8px;padding:10px 12px;color:var(--muted)}
+
+  .files{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+  .file{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;text-decoration:none;color:var(--ink)}
+  .file b{font-family:var(--mono);font-size:15px}
+  .file span{display:block;color:var(--muted);font-size:14px;margin-top:4px}
+  .file:hover{border-color:var(--accent)}
+
+  footer{border-top:1px solid var(--line);padding:28px 24px;text-align:center;color:var(--muted);font-size:14px}
+
+  @media (max-width:900px){
+    .wrap{grid-template-columns:1fr;gap:0}
+    nav.side{display:none}
+    .options,.try,.files,.shots{grid-template-columns:1fr}
+    .flow{flex-direction:column}.arrow{transform:rotate(90deg)}
+  }
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="hero-in">
+    <span class="tag">Proyecto Intermodular · 2º SMR</span>
+    <h1>Barney · <span>módulo de voz</span></h1>
+    <p class="lead">Cómo Barney convierte lo que dice el usuario en texto que Claude puede entender y ejecutar. Decisiones de diseño, construcción paso a paso, resultados y problemas resueltos.</p>
+    <p class="meta">Responsable: Ismael Estévez · Diciembre de 2026</p>
+
+    <div class="flow" aria-label="Recorrido del audio">
+      <div class="node"><b>Micrófono</b><small>Se elige en los ajustes de Barney</small></div>
+      <div class="arrow">→</div>
+      <div class="node"><b>Grabadora de Barney</b><small>Barney graba el audio él mismo</small></div>
+      <div class="arrow">→</div>
+      <div class="split">
+        <div class="node groq"><b>Groq (API) · por defecto</b><small>whisper-large-v3-turbo</small></div>
+        <div class="node local"><b>Local · opcional</b><small>faster-whisper, según el equipo</small></div>
+      </div>
+      <div class="arrow">→</div>
+      <div class="node"><b>Texto</b><small>Se envía a Claude</small></div>
+    </div>
+  </div>
+</header>
+
+<div class="wrap">
+  <nav class="side" aria-label="Índice">
+    <a href="#diseno">Decisión de diseño</a>
+    <a href="#pasos">Construcción paso a paso</a>
+    <a class="sub" href="#paso1">1. Entorno</a>
+    <a class="sub" href="#paso2">2. Cuenta de Groq</a>
+    <a class="sub" href="#paso3">3. Transcripción Groq</a>
+    <a class="sub" href="#paso4">4. Transcripción local</a>
+    <a href="#resultados">Resultados</a>
+    <a href="#problemas">Problemas resueltos</a>
+    <a href="#prueba">Pruébalo</a>
+    <a href="#codigo">Código</a>
+  </nav>
+
+  <main>
+
+    <!-- ================= DISEÑO ================= -->
+    <section id="diseno">
+      <div class="kicker">Antes de programar</div>
+      <h2>Decisión de diseño</h2>
+      <p>El módulo de voz convierte el audio del micrófono del usuario en texto. Ese texto lo procesa la Inteligencia Artificial de Barney, que ejecuta la orden directamente en el ordenador.</p>
+
+      <h3>¿Quién graba el audio?</h3>
+      <p>Al principio pensé que el audio llegara ya transcrito a Barney desde otra aplicación. Lo descarté porque el usuario tendría que configurar su micrófono en esa aplicación aparte, como un proceso separado de Barney.</p>
+      <p>Por eso decidí que sea <strong>la propia aplicación de Barney la que grabe el audio</strong>. Así la transcripción queda integrada dentro de Barney: la respuesta llega directamente y los dispositivos de entrada y salida se configuran en un único sitio, los ajustes de Barney.</p>
+
+      <h3>¿Quién transcribe el audio?</h3>
+      <p>Con la grabación dentro de Barney, tenía tres opciones para la transcripción:</p>
+
+      <div class="options">
+        <div class="opt">
+          <h4>Conectar Handy</h4>
+          <p>Aplicación gratuita y de código abierto que transcribe en local en muchos idiomas.</p>
+          <p>Problema: no puede enviar el texto a otra aplicación (lo pega en la ventana activa), y el usuario tendría que instalarla y configurarla aparte.</p>
+          <span class="verdict no">Descartada</span>
+        </div>
+        <div class="opt">
+          <h4>IA local</h4>
+          <p>Gratis, privada y sin conexión, porque se ejecuta en el propio ordenador.</p>
+          <p>Problema: en equipos poco potentes los modelos que más aciertan tardan demasiado. Con una gráfica NVIDIA va mucho más rápido, pero no todos los usuarios la tienen.</p>
+          <span class="verdict alt">Opción secundaria</span>
+        </div>
+        <div class="opt chosen">
+          <h4>Groq por API</h4>
+          <p>Plataforma que ejecuta modelos de IA por API, como <code>whisper-large-v3-turbo</code>, por unos 0,04 $ por hora de audio.</p>
+          <p>Necesita internet, pero Barney ya lo necesita para usar la API de Claude.</p>
+          <span class="verdict yes">Elegida por defecto</span>
+        </div>
+      </div>
+
+      <div class="callout">
+        <strong>Decisión final.</strong> Groq por API será la opción <strong>predeterminada</strong>, porque es rápida, muy barata y es la única que funciona igual en cualquier equipo con Windows 11. Quien tenga un equipo potente podrá activar la <strong>transcripción local</strong> en los ajustes: la aplicación detecta los componentes del ordenador, elige el modelo que mejor se adapta y avisa de la calidad esperada respecto a la opción por API.
+      </div>
+      <div class="callout warn">
+        <strong>Privacidad.</strong> En el modo API la voz sale del ordenador hacia los servidores de Groq; en el modo local no. El usuario debe ser informado de ello.
+      </div>
+    </section>
+
+    <!-- ================= PASOS ================= -->
+    <section id="pasos">
+      <div class="kicker">Construcción</div>
+      <h2>Paso a paso</h2>
+      <p>Cada paso es un script pequeño que funciona por sí solo. No se pasa al siguiente hasta comprobar que el anterior funciona.</p>
+
+      <!-- Paso 1 -->
+      <div class="step" id="paso1">
+        <div class="step-head"><div class="num">1</div><h3>Preparación del entorno</h3></div>
+        <p>Con Python instalado, he creado la carpeta que contiene todo el módulo de voz, <code>barney-voz</code>, y dentro un <strong>entorno virtual</strong>.</p>
+        <pre>mkdir barney-voz
+cd barney-voz
+py -m venv .venv
+.venv\Scripts\activate</pre>
+        <p>Un entorno virtual es un espacio aislado donde se instalan las librerías que necesita Barney sin mezclarse con las del resto del ordenador. Así evitamos conflictos de versiones y cualquier compañero puede reproducir el mismo entorno en su equipo. Cuando está activado, la terminal muestra <code>(.venv)</code> al principio.</p>
+        <div class="shots">
+          <figure><a href="img/p1-carpeta.png" target="_blank"><img src="img/p1-carpeta.png" alt="Creación de la carpeta barney-voz" loading="lazy"></a></figure>
+          <figure><a href="img/p1-venv.png" target="_blank"><img src="img/p1-venv.png" alt="Creación del entorno virtual" loading="lazy"></a></figure>
+        </div>
+        <figure><a href="img/p1-activar.png" target="_blank"><img src="img/p1-activar.png" alt="Entorno virtual activado" loading="lazy"></a><figcaption>Entorno activado: aparece (.venv) al principio de la línea.</figcaption></figure>
+      </div>
+
+      <!-- Paso 2 -->
+      <div class="step" id="paso2">
+        <div class="step-head"><div class="num">2</div><h3>Cuenta de Groq y clave guardada de forma segura</h3></div>
+        <p>He creado una cuenta en Groq con la cuenta de Google del proyecto y he generado una <strong>clave API</strong>: la credencial que identifica a Barney cuando envía audio para transcribir.</p>
+        <div class="shots">
+          <figure class="light"><a href="img/p2-crear-clave.png" target="_blank"><img src="img/p2-crear-clave.png" alt="Botón Crear clave API en Groq" loading="lazy"></a></figure>
+          <figure class="light"><a href="img/p2-clave-creada.png" target="_blank"><img src="img/p2-clave-creada.png" alt="Clave API creada (tapada)" loading="lazy"></a><figcaption>La clave se tapa: quien la tenga puede gastar el saldo de la cuenta.</figcaption></figure>
+        </div>
+        <p>Después he instalado la librería oficial de Groq y <code>python-dotenv</code>, y he actualizado pip:</p>
+        <pre>pip install groq python-dotenv</pre>
+        <figure><a href="img/p2-pip-groq.png" target="_blank"><img src="img/p2-pip-groq.png" alt="Instalación de groq y python-dotenv" loading="lazy"></a></figure>
+        <figure><a href="img/p2-pip-actualizar.png" target="_blank"><img src="img/p2-pip-actualizar.png" alt="Actualización de pip" loading="lazy"></a></figure>
+        <p>La clave <strong>no se escribe dentro del código</strong>. Se guarda en un archivo oculto <code>.env</code>:</p>
+        <pre>GROQ_API_KEY=gsk_...</pre>
+        <div class="shots">
+          <figure><a href="img/p2-crear-env.png" target="_blank"><img src="img/p2-crear-env.png" alt="Creación del archivo .env" loading="lazy"></a></figure>
+          <figure><a href="img/p2-contenido-env.png" target="_blank"><img src="img/p2-contenido-env.png" alt="Contenido del .env con la clave tapada" loading="lazy"></a></figure>
+        </div>
+        <p>Y ese archivo se incluye en <code>.gitignore</code> para que nunca se suba a GitHub. Si la clave se publicara, cualquiera podría usar nuestra cuenta.</p>
+        <pre>.env
+.venv/</pre>
+        <div class="shots">
+          <figure><a href="img/p2-crear-gitignore.png" target="_blank"><img src="img/p2-crear-gitignore.png" alt="Creación del .gitignore" loading="lazy"></a></figure>
+          <figure><a href="img/p2-contenido-gitignore.png" target="_blank"><img src="img/p2-contenido-gitignore.png" alt="Contenido del .gitignore" loading="lazy"></a></figure>
+        </div>
+      </div>
+
+      <!-- Paso 3 -->
+      <div class="step" id="paso3">
+        <div class="step-head"><div class="num">3</div><h3>Primera transcripción con Groq</h3></div>
+        <p>Primero necesitaba un audio de prueba. Como no tenía micrófono en el ordenador, grabé la orden <em>"Barney, abre Spotify"</em> con el móvil, me la envié por WhatsApp y la guardé en la carpeta como <code>prueba.ogg</code>.</p>
+        <figure class="light" style="max-width:260px"><a href="img/p3-audio-whatsapp.png" target="_blank"><img src="img/p3-audio-whatsapp.png" alt="Audio de WhatsApp de 2 segundos" loading="lazy"></a></figure>
+        <p>Después creé con Visual Studio Code el script <code>transcripcion.py</code>, que envía el audio a Groq y muestra el texto y el tiempo. Cada línea lleva un comentario que explica lo que hace. Los parámetros más importantes son:</p>
+        <table>
+          <tr><th>Parámetro</th><th>Para qué sirve</th></tr>
+          <tr><td><code>model="whisper-large-v3-turbo"</code></td><td>Modelo de Whisper que ejecuta Groq.</td></tr>
+          <tr><td><code>language="es"</code></td><td>Indica que el audio está en español: acierta más y no pierde tiempo detectando el idioma.</td></tr>
+          <tr><td><code>prompt=PISTA</code></td><td>Texto de contexto con palabras típicas de Barney (Spotify, Chrome…) para que las escriba bien.</td></tr>
+          <tr><td><code>temperature=0</code></td><td>Resultado lo más estable y literal posible.</td></tr>
+          <tr><td><code>time.perf_counter()</code></td><td>Mide el tiempo desde que se envía el audio hasta que llega el texto, incluido el viaje por internet.</td></tr>
+        </table>
+        <figure><a href="img/p3-codigo-1.png" target="_blank"><img src="img/p3-codigo-1.png" alt="Código de transcripcion.py, parte 1" loading="lazy"></a></figure>
+        <figure><a href="img/p3-codigo-2.png" target="_blank"><img src="img/p3-codigo-2.png" alt="Código de transcripcion.py, parte 2" loading="lazy"></a></figure>
+        <pre>python transcripcion.py</pre>
+        <figure><a href="img/p3-resultado.png" target="_blank"><img src="img/p3-resultado.png" alt="Resultado: Bárney, abre Spotify. Ha tardado 0.51 segundos" loading="lazy"></a><figcaption>Este es el texto que recibirá Barney, y el tiempo que ha tardado la petición.</figcaption></figure>
+      </div>
+
+      <!-- Paso 4 -->
+      <div class="step" id="paso4">
+        <div class="step-head"><div class="num">4</div><h3>Transcripción local adaptada al equipo</h3></div>
+        <p>Con Groq funcionando, hice la primera versión de la segunda opción: transcribir <strong>en el propio ordenador</strong>, sin internet, con <code>faster-whisper</code>, una versión optimizada de Whisper que funciona en el procesador sin necesitar tarjeta gráfica.</p>
+        <pre>pip install faster-whisper psutil</pre>
+        <figure><a href="img/p4-pip.png" target="_blank"><img src="img/p4-pip.png" alt="Instalación de faster-whisper y psutil" loading="lazy"></a></figure>
+        <figure><a href="img/p4-pip-resultado.png" target="_blank"><img src="img/p4-pip-resultado.png" alt="Librerías instaladas" loading="lazy"></a></figure>
+        <p>Como cada usuario tiene un ordenador distinto, el script <code>transcripcion_local.py</code> revisa primero los componentes y elige el modelo más grande que el equipo puede mover en un tiempo razonable:</p>
+        <table>
+          <tr><th>Equipo detectado</th><th>Modelo</th><th>Aviso al usuario</th></tr>
+          <tr><td>Gráfica NVIDIA</td><td><code>large-v3-turbo</code> en la gráfica</td><td>Calidad similar a Groq (mismo modelo)</td></tr>
+          <tr><td>Sin gráfica, ≥ 15 GB de RAM y ≥ 8 núcleos</td><td><code>small</code></td><td>Calidad algo inferior a Groq</td></tr>
+          <tr><td>Sin gráfica, ≥ 7,5 GB de RAM</td><td><code>base</code></td><td>Puede fallar en nombres poco comunes</td></tr>
+          <tr><td>Menos RAM</td><td><code>tiny</code></td><td>Se recomienda usar Groq</td></tr>
+        </table>
+        <div class="callout warn">Los límites de RAM y núcleos son una <strong>estimación inicial</strong>; se ajustarán con los resultados de las pruebas. Si la gráfica no se puede usar, el programa pasa automáticamente al procesador para no dejar de funcionar.</div>
+        <figure><a href="img/p4-codigo-1.png" target="_blank"><img src="img/p4-codigo-1.png" alt="Código: detección del equipo" loading="lazy"></a><figcaption>Detección de los componentes: gráfica NVIDIA, RAM y núcleos.</figcaption></figure>
+        <figure><a href="img/p4-codigo-2.png" target="_blank"><img src="img/p4-codigo-2.png" alt="Código: elección del modelo" loading="lazy"></a><figcaption>Elección del modelo según el equipo y carga con plan B.</figcaption></figure>
+        <figure><a href="img/p4-codigo-3.png" target="_blank"><img src="img/p4-codigo-3.png" alt="Código: transcripción" loading="lazy"></a></figure>
+        <figure><a href="img/p4-codigo-4.png" target="_blank"><img src="img/p4-codigo-4.png" alt="Código: mostrar tiempos" loading="lazy"></a></figure>
+        <p>La primera ejecución descarga el modelo elegido; a partir de la segunda ya transcribe directamente. Se miden por separado la <strong>carga del modelo</strong> (solo ocurre al abrir la aplicación) y la <strong>transcripción</strong> (ocurre en cada orden).</p>
+        <figure><a href="img/p4-resultado.png" target="_blank"><img src="img/p4-resultado.png" alt="Resultado local: base en cpu, Barney, abre Spotify, 0.62 segundos" loading="lazy"></a></figure>
+      </div>
+    </section>
+
+    <!-- ================= RESULTADOS ================= -->
+    <section id="resultados">
+      <div class="kicker">Primeros datos</div>
+      <h2>Resultados</h2>
+      <p>Mismo audio (<em>"Barney, abre Spotify"</em>, 2 segundos) y misma pista en los dos motores. Equipo de pruebas: sin gráfica NVIDIA, 15,8 GB de RAM y 6 núcleos.</p>
+      <table>
+        <tr><th>Motor</th><th>Texto obtenido</th><th>Transcripción</th></tr>
+        <tr><td><strong>Groq</strong><br><small>whisper-large-v3-turbo</small></td><td>"Bárney, abre Spotify."</td><td class="big">0,51 s</td></tr>
+        <tr><td><strong>Local</strong><br><small>base en procesador</small></td><td>"Barney, abre Spotify."</td><td class="big">0,62 s</td></tr>
+      </table>
+      <p>Ambos tiempos quedan muy por debajo de los 15 segundos que permite el requisito RC01 para todo el ciclo, así que hay margen de sobra para que Claude ejecute la orden y Barney responda. La carga del modelo local tarda 1,50 s, pero solo una vez al abrir la aplicación.</p>
+      <div class="callout">Con una orden corta y clara los dos motores dan un resultado muy parecido. Para comparar de verdad su precisión se hará una prueba con <strong>10 órdenes variadas y distintas voces</strong>, cuyos resultados se añadirán aquí.</div>
+    </section>
+
+    <!-- ================= PROBLEMAS ================= -->
+    <section id="problemas">
+      <div class="kicker">Lo que salió mal</div>
+      <h2>Problemas resueltos</h2>
+
+      <details>
+        <summary><span class="n">01</span> Ruta mal escrita al activar el entorno</summary>
+        <div class="body">
+          <div class="lbl">Problema</div><p>Al activar el entorno apareció "El sistema no puede encontrar la ruta especificada".</p>
+          <div class="lbl">Causa</div><p>Escribí <code>.env\Scripts\activate</code> en lugar de <code>.venv\Scripts\activate</code>.</p>
+          <div class="lbl">Solución</div><p>Escribir la ruta correcta.</p>
+          <figure><a href="img/e1-ruta.png" target="_blank"><img src="img/e1-ruta.png" alt="Error de ruta" loading="lazy"></a></figure>
+        </div>
+      </details>
+
+      <details>
+        <summary><span class="n">02</span> No había micrófono en el aula</summary>
+        <div class="body">
+          <div class="lbl">Problema</div><p>No podía grabar el audio de prueba con la Grabadora de Windows.</p>
+          <div class="lbl">Solución</div><p>Como el paso 3 solo necesita un archivo de audio, grabé la orden con el móvil por WhatsApp y la pasé al ordenador. Groq acepta los formatos habituales de móvil (ogg, m4a, mp3), así que no hizo falta convertirla.</p>
+        </div>
+      </details>
+
+      <details>
+        <summary><span class="n">03</span> <code>KeyError: 'GROQ_API_KEY'</code></summary>
+        <div class="body">
+          <div class="lbl">Problema</div><p>Al ejecutar el script de Groq, Python no encontraba la clave.</p>
+          <figure><a href="img/e3-keyerror.png" target="_blank"><img src="img/e3-keyerror.png" alt="KeyError GROQ_API_KEY" loading="lazy"></a></figure>
+          <div class="lbl">Causa</div><p>Había escrito el contenido de <code>.env</code> y <code>.gitignore</code> pero no los había guardado: los dos archivos pesaban 0 bytes.</p>
+          <figure><a href="img/e3-cero-bytes.png" target="_blank"><img src="img/e3-cero-bytes.png" alt=".env y .gitignore con 0 KB" loading="lazy"></a></figure>
+          <div class="lbl">Solución</div><p>Abrirlos con <code>notepad .env</code> y <code>notepad .gitignore</code>, escribir el contenido y guardar. Lo comprobé con <code>dir /a</code>.</p>
+        </div>
+      </details>
+
+      <details>
+        <summary><span class="n">04</span> El equipo de 16 GB aparecía con 15,8 GB</summary>
+        <div class="body">
+          <div class="lbl">Problema</div><p>El script detectaba 15,8 GB de RAM en un equipo de 16 GB, porque Windows reserva parte de la memoria. Con el límite de 16 GB que había puesto, ningún equipo de 16 GB llegaría nunca al modelo correspondiente.</p>
+          <figure><a href="img/e4-ram.png" target="_blank"><img src="img/e4-ram.png" alt="Equipo detectado con 15.8 GB" loading="lazy"></a></figure>
+          <div class="lbl">Solución</div><p>Bajar los límites a 15 GB y 7,5 GB para tener en cuenta esa diferencia. En el equipo de pruebas sigue eligiendo <code>base</code>, porque tiene 6 núcleos y para <code>small</code> se piden 8.</p>
+        </div>
+      </details>
+
+      <details>
+        <summary><span class="n">05</span> Incompatibilidad entre faster-whisper y PyAV</summary>
+        <div class="body">
+          <div class="lbl">Problema</div><p>Al transcribir en local apareció <code>TypeError: open() got an unexpected keyword argument 'metadata_errors'</code>.</p>
+          <figure><a href="img/e5-pyav-error.png" target="_blank"><img src="img/e5-pyav-error.png" alt="TypeError metadata_errors" loading="lazy"></a></figure>
+          <div class="lbl">Causa</div><p>faster-whisper usa la librería PyAV para leer el audio. pip instaló automáticamente la versión más reciente (19.0.2), que elimina una opción que faster-whisper todavía usa: una incompatibilidad entre versiones de dos librerías.</p>
+          <div class="lbl">Solución</div><p>Instalar una versión anterior con <code>pip install "av&lt;19"</code> (se instaló la 18.1.1). Para que no vuelva a pasar en otro equipo, las versiones que funcionan quedan fijadas en <code>requirements.txt</code>.</p>
+          <figure><a href="img/e5-pyav-solucion.png" target="_blank"><img src="img/e5-pyav-solucion.png" alt="Instalación de av 18.1.1" loading="lazy"></a></figure>
+        </div>
+      </details>
+    </section>
+
+    <!-- ================= PRUEBA ================= -->
+    <section id="prueba">
+      <div class="kicker">Demostración</div>
+      <h2>Pruébalo</h2>
+      <p>Pulsa el botón, di una orden para Barney y comprueba el texto y el tiempo con cada motor.</p>
+      <div class="try">
+        <div class="tcard g">
+          <span class="badge">Próximamente</span>
+          <h4>Groq · API</h4>
+          <p style="color:var(--muted);font-size:15px">whisper-large-v3-turbo en la nube. Opción por defecto.</p>
+          <button class="mic" disabled>🎙 Mantén pulsado para hablar</button>
+          <div class="out">Texto: —<br>Tiempo: —</div>
+        </div>
+        <div class="tcard l">
+          <span class="badge">Próximamente</span>
+          <h4>Local · faster-whisper</h4>
+          <p style="color:var(--muted);font-size:15px">Se ejecuta en el ordenador, con el modelo adaptado al equipo.</p>
+          <button class="mic" disabled>🎙 Mantén pulsado para hablar</button>
+          <div class="out">Texto: —<br>Tiempo: —</div>
+        </div>
+      </div>
+      <div class="callout">Esta sección se activará cuando esté hecha la grabación directa desde el micrófono.</div>
+    </section>
+
+    <!-- ================= CÓDIGO ================= -->
+    <section id="codigo">
+      <div class="kicker">Archivos</div>
+      <h2>Código</h2>
+      <p>Todos los scripts están comentados línea a línea. La clave de Groq no está en ningún archivo: cada persona debe crear su propio <code>.env</code>.</p>
+      <div class="files">
+        <a class="file" href="codigo/transcripcion.py"><b>transcripcion.py</b><span>Paso 3 · Transcripción con Groq</span></a>
+        <a class="file" href="codigo/transcripcion_local.py"><b>transcripcion_local.py</b><span>Paso 4 · Transcripción local adaptada al equipo</span></a>
+        <a class="file" href="codigo/requirements.txt"><b>requirements.txt</b><span>Librerías y versiones probadas</span></a>
+      </div>
+      <p style="margin-top:18px">Para instalar todo de una vez en otro equipo:</p>
+      <pre>py -m venv .venv
+.venv\Scripts\activate
+pip install -r codigo\requirements.txt</pre>
+    </section>
+
+  </main>
+</div>
+
+<footer>Barney · Proyecto Intermodular 2º SMR · Módulo de voz por Ismael Estévez</footer>
+
+</body>
+</html>
