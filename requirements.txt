@@ -1,0 +1,6 @@
+# Librerías del módulo de voz de Barney (versiones probadas)
+groq
+python-dotenv
+faster-whisper==1.2.1
+psutil
+av==18.1.1

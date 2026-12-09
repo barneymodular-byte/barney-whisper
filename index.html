@@ -4,414 +4,956 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Barney · Módulo de voz</title>
-<meta name="description" content="Cómo se ha construido el módulo de transcripción de voz de Barney, paso a paso.">
+<meta name="description" content="Cómo Barney convierte tu voz en texto: decisiones de diseño, construcción paso a paso, resultados y problemas resueltos.">
+<link rel="icon" href="logo.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script>document.documentElement.classList.add('js')</script>
 <style>
-  :root{
-    --bg:#f6f5f1; --card:#ffffff; --ink:#1c1b22; --muted:#5f5d6b; --line:#e3e0d8;
-    --accent:#4b3fd1; --accent-soft:#ecebfd; --groq:#e5532d; --groq-soft:#fdeee9;
-    --ok:#1f8a5b; --ok-soft:#e5f5ee; --warn:#b4610b; --warn-soft:#fdf2e3;
-    --term:#0d0d10; --radius:14px;
-    --mono: ui-monospace, "Cascadia Code", Consolas, "SF Mono", Menlo, monospace;
-    --sans: "Segoe UI", system-ui, -apple-system, Roboto, Helvetica, Arial, sans-serif;
-  }
-  *{box-sizing:border-box}
-  html{scroll-behavior:smooth}
-  body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.65 var(--sans)}
-  a{color:var(--accent)}
-  code{font-family:var(--mono);font-size:.88em;background:#ece9e1;padding:.1em .35em;border-radius:5px}
-  pre{font-family:var(--mono);font-size:14px;background:var(--term);color:#e9e9ee;padding:14px 16px;border-radius:10px;overflow-x:auto;margin:12px 0}
-  pre .c{color:#7d7d8c}
+/* ===== Identidad de Barney (misma paleta y tipografías que la web principal) ===== */
+:root{
+  --bg:#08080a; --bg2:#0e0e13; --bg3:#13131a; --line:rgba(255,255,255,.09); --line2:rgba(255,255,255,.16);
+  --text:#f2f2f5; --muted:#9a9aa8; --blue:#4f7cff; --violet:#9b7bff; --cyan:#22d3ee; --teal:#5ad1c4;
+  --soft:#8fa8ff; --pale:#b6c4ff; --red:#ff7d92; --amber:#ffb86b;
+  --grad:linear-gradient(135deg,var(--blue),var(--violet));
+  --serif:"Instrument Serif",Georgia,"Times New Roman",serif;
+  --sans:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,Consolas,monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth;overflow-x:clip}
+body{color:var(--text);font:400 1rem/1.7 var(--sans);-webkit-font-smoothing:antialiased;overflow-x:hidden;
+  background:
+    radial-gradient(900px 600px at 85% -5%,rgba(79,124,255,.18),transparent 60%),
+    radial-gradient(800px 600px at -10% 40%,rgba(155,123,255,.11),transparent 60%),
+    radial-gradient(900px 500px at 100% 100%,rgba(34,211,238,.08),transparent 60%),var(--bg);
+  background-attachment:fixed}
+body::before{content:"";position:fixed;inset:0;z-index:100;pointer-events:none;opacity:.07;mix-blend-mode:overlay;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")}
+a{color:inherit;text-decoration:none}
+img{max-width:100%;display:block}
+code{font:500 .86em var(--mono);color:var(--pale);background:rgba(79,124,255,.1);border:1px solid rgba(79,124,255,.18);padding:.08em .4em;border-radius:6px}
+strong{font-weight:600;color:#fff}
+::selection{background:var(--violet);color:#000}
+.wrap{width:min(1120px,90%);margin-inline:auto}
+.label{font:500 .75rem var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.label.dot::before{content:"";display:inline-block;width:6px;height:6px;border-radius:2px;margin-right:10px;background:var(--grad);vertical-align:1px}
+h2{font:400 clamp(2.3rem,5vw,3.8rem)/1.04 var(--serif);letter-spacing:-.01em}
+h2 em,h1 em{font-style:italic;color:var(--soft)}
+.muted{color:var(--muted)}
+.gtext{background:linear-gradient(90deg,#fff,var(--pale) 45%,var(--violet));-webkit-background-clip:text;background-clip:text;color:transparent}
 
-  /* Cabecera */
-  header.hero{background:var(--ink);color:#fff;padding:56px 24px 64px}
-  .hero-in{max-width:1100px;margin:0 auto}
-  .tag{display:inline-block;font:600 13px/1 var(--sans);letter-spacing:.06em;text-transform:uppercase;color:#bdb7ff;border:1px solid #4a4566;padding:7px 11px;border-radius:999px}
-  .hero h1{font-size:clamp(36px,6vw,60px);line-height:1.05;margin:18px 0 14px;letter-spacing:-.02em}
-  .hero h1 span{color:#a79fff}
-  .hero p.lead{font-size:19px;color:#cfccdc;max-width:720px;margin:0}
-  .meta{margin-top:22px;color:#9b98ad;font-size:15px}
+/* Barra de progreso de lectura */
+.progress{position:fixed;top:0;left:0;height:2px;width:0;z-index:60;background:linear-gradient(90deg,var(--cyan),var(--blue),var(--violet));box-shadow:0 0 12px rgba(79,124,255,.8)}
 
-  /* Flujo */
-  .flow{display:flex;flex-wrap:wrap;align-items:stretch;gap:10px;margin-top:36px}
-  .node{background:#26242f;border:1px solid #3a3746;border-radius:12px;padding:12px 14px;min-width:120px;flex:1}
-  .node b{display:block;font-size:15px}
-  .node small{color:#a8a5b8;font-size:13px}
-  .arrow{align-self:center;color:#6f6a8a;font-size:22px}
-  .split{display:flex;flex-direction:column;gap:8px;flex:1.3}
-  .node.groq{border-color:var(--groq);background:#2e211d}
-  .node.local{border-color:#6f66e8;background:#211f35}
+/* Navegación */
+.nav{position:sticky;top:0;z-index:50;background:rgba(8,8,10,.72);backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
+.nav .wrap{display:flex;align-items:center;justify-content:space-between;height:62px}
+.brand{display:flex;align-items:center;gap:10px;font:400 1.45rem var(--serif)}
+.brand img{width:26px;height:24px;object-fit:contain}
+.brand small{font:500 .7rem var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);border-left:1px solid var(--line2);padding-left:10px;margin-left:2px}
+.nav nav{display:flex;align-items:center;gap:24px;font-size:.88rem;color:var(--muted)}
+.nav nav a{transition:color .2s}.nav nav a:hover,.nav nav a.on{color:var(--text)}
+.nav .cta{color:var(--text);border:1px solid var(--line2);padding:7px 15px;border-radius:8px;transition:background .2s,border-color .2s}
+.nav .cta:hover{border-color:var(--blue);background:rgba(79,124,255,.12)}
 
-  /* Diseño general */
-  .wrap{max-width:1100px;margin:0 auto;padding:0 24px;display:grid;grid-template-columns:220px 1fr;gap:48px}
-  nav.side{position:sticky;top:24px;align-self:start;padding-top:48px;font-size:15px}
-  nav.side a{display:block;color:var(--muted);text-decoration:none;padding:6px 0 6px 12px;border-left:2px solid var(--line)}
-  nav.side a:hover{color:var(--accent);border-left-color:var(--accent)}
-  nav.side a.sub{padding-left:24px;font-size:14px}
-  main{padding:48px 0 80px;min-width:0}
-  section{margin-bottom:64px;scroll-margin-top:24px}
-  h2{font-size:30px;letter-spacing:-.01em;margin:0 0 8px}
-  h3{font-size:21px;margin:36px 0 6px}
-  .kicker{color:var(--accent);font-weight:700;font-size:13px;letter-spacing:.08em;text-transform:uppercase}
-  p{margin:10px 0}
+/* Botones */
+.btn{display:inline-flex;align-items:center;gap:8px;background:var(--grad);color:#fff;padding:13px 24px;border-radius:9px;font-weight:500;font-size:.95rem;
+  box-shadow:0 8px 28px -8px rgba(100,110,255,.6);transition:transform .2s,box-shadow .2s}
+.btn:hover{transform:translateY(-2px);box-shadow:0 14px 36px -8px rgba(110,120,255,.75)}
+.link{font-size:.95rem;border-bottom:1px solid var(--line2);padding-bottom:2px;transition:border-color .2s,color .2s}
+.link:hover{border-color:var(--violet);color:var(--pale)}
 
-  /* Tarjetas de opciones */
-  .options{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:20px 0}
-  .opt{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:18px}
-  .opt h4{margin:0 0 6px;font-size:17px}
-  .opt p{font-size:15px;color:var(--muted);margin:6px 0}
-  .opt .verdict{display:inline-block;font-size:13px;font-weight:700;padding:4px 9px;border-radius:999px;margin-top:6px}
-  .no{background:#f3e9e9;color:#9a2e2e}
-  .alt{background:var(--accent-soft);color:var(--accent)}
-  .yes{background:var(--groq-soft);color:var(--groq)}
-  .opt.chosen{border:2px solid var(--groq)}
+/* ===== HERO ===== */
+.hero{padding:110px 0 90px;position:relative}
+.hero-grid{display:grid;grid-template-columns:1.1fr .9fr;gap:56px;align-items:center}
+.chip{display:inline-flex;align-items:center;gap:9px;font:500 .74rem var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted);
+  border:1px solid var(--line);padding:6px 14px;border-radius:999px;margin-bottom:28px;background:rgba(255,255,255,.02)}
+.chip i{width:6px;height:6px;border-radius:50%;background:var(--teal);box-shadow:0 0 0 3px rgba(90,209,196,.18);animation:blink 2s infinite}
+@keyframes blink{50%{opacity:.35}}
+.hero h1{font:400 clamp(3rem,7vw,5.8rem)/.98 var(--serif);letter-spacing:-.025em}
+.hero p.lead{max-width:520px;margin:28px 0 38px;color:var(--muted);font-size:1.15rem}
+.actions{display:flex;gap:26px;align-items:center;flex-wrap:wrap}
 
-  .callout{background:var(--card);border-left:4px solid var(--accent);border-radius:0 var(--radius) var(--radius) 0;padding:14px 18px;margin:18px 0}
-  .callout.ok{border-left-color:var(--ok);background:var(--ok-soft)}
-  .callout.warn{border-left-color:var(--warn);background:var(--warn-soft)}
+/* Tarjeta de voz animada */
+.voice{position:relative;border-radius:20px;padding:30px;
+  background:linear-gradient(var(--bg2),var(--bg2)) padding-box,
+             linear-gradient(140deg,rgba(79,124,255,.7),rgba(255,255,255,.06) 42%,rgba(155,123,255,.65)) border-box;
+  border:1px solid transparent;box-shadow:0 40px 80px -30px rgba(40,60,200,.45)}
+.voice::before{content:"";position:absolute;inset:-30% -20% auto auto;width:70%;height:80%;pointer-events:none;
+  background:radial-gradient(circle,rgba(79,124,255,.22),transparent 65%);filter:blur(10px)}
+.voice-top{display:flex;align-items:center;justify-content:space-between;position:relative}
+.rec{display:flex;align-items:center;gap:8px;font:500 .72rem var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.rec i{width:8px;height:8px;border-radius:50%;background:var(--red);box-shadow:0 0 12px var(--red);animation:blink 1.2s infinite}
+.voice-logo{width:30px;opacity:.95}
+.wave{display:flex;align-items:center;justify-content:center;gap:4px;height:110px;margin:22px 0 18px;position:relative}
+.wave span{width:5px;border-radius:5px;background:linear-gradient(var(--cyan),var(--blue) 55%,var(--violet));height:12%;animation:wv 1.1s ease-in-out infinite;opacity:.9}
+@keyframes wv{0%,100%{height:12%}50%{height:var(--h,70%)}}
+.voice.quiet .wave span{animation-play-state:paused;height:10%!important;opacity:.35}
+.arrow-down{text-align:center;color:var(--muted);font:500 .72rem var(--mono);letter-spacing:.08em;text-transform:uppercase;margin-bottom:14px}
+.arrow-down b{color:var(--pale);font-weight:500}
+.transcript{position:relative;min-height:3.3em;font:400 1.75rem/1.25 var(--serif);border-top:1px solid var(--line);padding-top:18px}
+.transcript .cur{display:inline-block;width:2px;height:1.05em;background:var(--soft);vertical-align:-3px;margin-left:3px;animation:blink 1s steps(2) infinite}
+.voice-foot{display:flex;justify-content:space-between;margin-top:16px;font:500 .78rem var(--mono);color:var(--muted)}
+.voice-foot b{color:var(--teal);font-weight:500}
 
-  /* Pasos */
-  .step{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:26px 26px 18px;margin:20px 0}
-  .step-head{display:flex;gap:14px;align-items:center;margin-bottom:6px}
-  .num{flex:none;width:40px;height:40px;border-radius:50%;background:var(--accent);color:#fff;display:grid;place-items:center;font-weight:800}
-  .step-head h3{margin:0}
-  figure{margin:14px 0}
-  figure a{display:block}
-  figure img{display:block;max-width:100%;height:auto;border-radius:8px;border:1px solid #2a2a30;background:var(--term)}
-  figure.light img{border-color:var(--line);background:#fff}
-  figcaption{font-size:14px;color:var(--muted);margin-top:6px}
-  .shots{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+/* Cifras */
+.stats{display:grid;grid-template-columns:repeat(4,1fr);border:1px solid var(--line);border-radius:16px;overflow:hidden;background:rgba(14,14,19,.6);backdrop-filter:blur(6px)}
+.stat{padding:26px 26px 22px;border-right:1px solid var(--line);position:relative}
+.stat:last-child{border-right:0}
+.stat b{display:block;font:400 2.9rem/1 var(--serif)}
+.stat>span{display:block;margin-top:10px;color:var(--muted);font-size:.88rem}
+.stat::after{content:"";position:absolute;left:26px;top:0;width:30px;height:2px;background:var(--grad)}
 
-  /* Tabla */
-  table{width:100%;border-collapse:collapse;background:var(--card);border-radius:var(--radius);overflow:hidden;border:1px solid var(--line);font-size:15px;margin:14px 0}
-  th,td{text-align:left;padding:11px 14px;border-bottom:1px solid var(--line);vertical-align:top}
-  th{background:#efede7;font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
-  tr:last-child td{border-bottom:0}
-  .big{font-size:26px;font-weight:800;letter-spacing:-.01em}
+/* ===== SECCIONES ===== */
+section{padding:120px 0;border-bottom:1px solid var(--line);position:relative}
+.head{display:grid;grid-template-columns:200px 1fr;gap:30px;margin-bottom:56px}
+.head p{max-width:560px;color:var(--muted);margin-top:18px;font-size:1.05rem}
 
-  /* Problemas */
-  details{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);margin:12px 0;padding:0 20px}
-  summary{cursor:pointer;padding:16px 0;font-weight:700;list-style:none;display:flex;gap:12px;align-items:baseline}
-  summary::-webkit-details-marker{display:none}
-  summary .n{color:var(--warn);font-family:var(--mono)}
-  summary::after{content:"+";margin-left:auto;color:var(--muted);font-weight:400;font-size:22px;line-height:1}
-  details[open] summary::after{content:"–"}
-  details .body{padding-bottom:16px}
-  .lbl{font-weight:700;font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-top:12px}
+/* Recorrido del audio */
+.switch{display:inline-flex;padding:4px;border:1px solid var(--line2);border-radius:12px;background:var(--bg2);margin-bottom:26px;position:relative}
+.switch button{all:unset;cursor:pointer;position:relative;z-index:1;padding:9px 18px;font-size:.9rem;color:var(--muted);border-radius:9px;transition:color .3s}
+.switch button.on{color:#fff}
+.switch .pill{position:absolute;top:4px;bottom:4px;left:4px;border-radius:9px;background:var(--grad);transition:transform .45s cubic-bezier(.6,.1,.2,1),width .45s;box-shadow:0 6px 20px -6px rgba(110,110,255,.7)}
+.flow{display:grid;grid-template-columns:1fr 60px 1fr 60px 1.15fr 60px 1fr;align-items:stretch}
+.node{border:1px solid var(--line);border-radius:16px;padding:22px 20px;background:rgba(14,14,19,.8);position:relative;transition:border-color .4s,box-shadow .4s,transform .4s}
+.node .ico{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;margin-bottom:16px;background:rgba(79,124,255,.12);border:1px solid rgba(79,124,255,.25)}
+.node .ico svg{width:22px;height:22px;stroke:var(--pale);fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.node h3{font-weight:500;font-size:1rem}
+.node p{color:var(--muted);font-size:.86rem;margin-top:6px;line-height:1.55}
+.node.engine{border-color:transparent;background:linear-gradient(var(--bg2),var(--bg2)) padding-box,linear-gradient(140deg,var(--c1),rgba(255,255,255,.06) 50%,var(--c2)) border-box;
+  --c1:var(--blue);--c2:var(--violet);box-shadow:0 20px 50px -20px rgba(79,124,255,.55)}
+.node.engine .swap{transition:opacity .3s}
+.node.engine .tagline{display:inline-block;margin-top:12px;font:500 .7rem var(--mono);letter-spacing:.06em;text-transform:uppercase;padding:4px 10px;border-radius:999px;color:var(--pale);background:rgba(79,124,255,.14);border:1px solid rgba(79,124,255,.3)}
+.wire{position:relative;align-self:center;height:2px;background:linear-gradient(90deg,var(--line2),var(--line2));margin:0 6px;overflow:visible}
+.wire::after{content:"";position:absolute;top:-3px;left:0;width:8px;height:8px;border-radius:50%;background:var(--cyan);box-shadow:0 0 14px 3px rgba(34,211,238,.8);animation:travel 2.4s linear infinite;animation-delay:var(--d,0s)}
+@keyframes travel{0%{left:0;opacity:0}12%{opacity:1}88%{opacity:1}100%{left:calc(100% - 8px);opacity:0}}
+.flow-note{margin-top:26px;display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.fact{border:1px solid var(--line);border-radius:12px;padding:16px 18px;background:rgba(255,255,255,.015)}
+.fact .label{display:block;margin-bottom:6px}
+.fact b{font:400 1.45rem var(--serif);font-weight:400}
 
-  /* Prueba */
-  .try{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:18px}
-  .tcard{border:2px dashed var(--line);border-radius:var(--radius);padding:22px;background:var(--card);position:relative}
-  .tcard h4{margin:0 0 4px;font-size:19px}
-  .tcard .badge{position:absolute;top:16px;right:16px;font-size:12px;font-weight:700;padding:4px 9px;border-radius:999px;background:#efede7;color:var(--muted)}
-  .mic{margin-top:16px;width:100%;padding:16px;border-radius:12px;border:0;font:700 16px var(--sans);color:#fff;cursor:not-allowed;opacity:.45}
-  .tcard.g .mic{background:var(--groq)} .tcard.l .mic{background:var(--accent)}
-  .out{margin-top:12px;font-family:var(--mono);font-size:14px;background:#f1efe9;border-radius:8px;padding:10px 12px;color:var(--muted)}
+/* Decisión */
+.q{display:flex;gap:16px;align-items:baseline;margin:0 0 22px}
+.q span{font:500 .8rem var(--mono);color:var(--blue)}
+.q h3{font:400 2rem/1.15 var(--serif)}
+.versus{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-bottom:80px}
+.vcard{border:1px solid var(--line);border-radius:16px;padding:26px;background:rgba(14,14,19,.7)}
+.vcard.good{background:linear-gradient(var(--bg2),var(--bg2)) padding-box,linear-gradient(140deg,var(--teal),rgba(255,255,255,.06) 55%) border-box;border:1px solid transparent}
+.vcard .label{display:block;margin-bottom:10px}
+.vcard.bad .label{color:var(--red)} .vcard.good .label{color:var(--teal)}
+.vcard h4{font:400 1.45rem/1.25 var(--serif);margin-bottom:10px}
+.vcard p{color:var(--muted);font-size:.95rem}
+.options{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+.opt{border:1px solid var(--line);border-radius:18px;padding:28px 24px 24px;background:rgba(14,14,19,.75);position:relative;transition:transform .35s,border-color .35s}
+.opt:hover{transform:translateY(-4px);border-color:var(--line2)}
+.opt .n{font:500 .75rem var(--mono);color:var(--muted)}
+.opt h4{font:400 1.8rem/1.1 var(--serif);margin:12px 0 14px}
+.opt ul{list-style:none;font-size:.92rem}
+.opt li{padding:8px 0 8px 26px;position:relative;color:var(--muted);border-top:1px solid var(--line)}
+.opt li::before{position:absolute;left:0;top:8px;font:500 .8rem var(--mono)}
+.opt li.p::before{content:"+";color:var(--teal)} .opt li.m::before{content:"−";color:var(--red)}
+.verdict{display:inline-flex;margin-top:18px;font:500 .72rem var(--mono);letter-spacing:.06em;text-transform:uppercase;padding:5px 12px;border-radius:999px;color:var(--c);
+  background:color-mix(in srgb,var(--c) 14%,transparent);border:1px solid color-mix(in srgb,var(--c) 30%,transparent)}
+.v-no{--c:var(--red)} .v-alt{--c:var(--soft)} .v-yes{--c:var(--teal)}
+.opt.chosen{border:1px solid transparent;background:linear-gradient(#0f1018,#0f1018) padding-box,linear-gradient(150deg,var(--cyan),var(--blue) 40%,var(--violet)) border-box;
+  box-shadow:0 30px 70px -25px rgba(79,124,255,.6)}
+.opt.chosen::after{content:"Elegida";position:absolute;top:-12px;right:20px;font:500 .7rem var(--mono);letter-spacing:.08em;text-transform:uppercase;padding:5px 12px;border-radius:999px;background:var(--grad);color:#fff;box-shadow:0 6px 18px -4px rgba(110,110,255,.8)}
+.final{margin-top:28px;display:grid;grid-template-columns:1.6fr 1fr;gap:18px}
+.box{border-radius:16px;padding:24px 26px;border:1px solid var(--line);background:rgba(255,255,255,.02)}
+.box .label{display:block;margin-bottom:10px}
+.box p{color:var(--muted)}
+.box.main{background:linear-gradient(120deg,rgba(79,124,255,.13),rgba(155,123,255,.07));border-color:rgba(79,124,255,.3)}
+.box.main .label{color:var(--pale)}
+.box.warn{background:rgba(255,184,107,.05);border-color:rgba(255,184,107,.22)}
+.box.warn .label{color:var(--amber)}
 
-  .files{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
-  .file{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;text-decoration:none;color:var(--ink)}
-  .file b{font-family:var(--mono);font-size:15px}
-  .file span{display:block;color:var(--muted);font-size:14px;margin-top:4px}
-  .file:hover{border-color:var(--accent)}
+/* Construcción: línea de tiempo */
+.timeline{position:relative;padding-left:0}
+.tl-line{position:absolute;left:23px;top:10px;bottom:10px;width:2px;background:var(--line)}
+.tl-fill{position:absolute;left:0;top:0;width:100%;height:0;background:linear-gradient(var(--cyan),var(--blue),var(--violet));box-shadow:0 0 12px rgba(79,124,255,.7);border-radius:2px}
+.step{position:relative;padding-left:80px;margin-bottom:90px}
+.step:last-child{margin-bottom:0}
+.step .num{position:absolute;left:0;top:0;width:48px;height:48px;border-radius:14px;display:grid;place-items:center;font:500 .95rem var(--mono);
+  background:var(--bg2);border:1px solid var(--line2);color:var(--muted);transition:all .5s}
+.step.in .num{background:var(--grad);color:#fff;border-color:transparent;box-shadow:0 0 0 6px rgba(79,124,255,.12),0 10px 30px -6px rgba(110,110,255,.8)}
+.step .label{display:block;margin-bottom:8px;padding-top:4px}
+.step h3{font:400 clamp(1.9rem,3.6vw,2.6rem)/1.1 var(--serif);margin-bottom:16px}
+.step p{color:var(--muted);max-width:720px;margin-bottom:14px}
+.step p strong{color:var(--text)}
 
-  footer{border-top:1px solid var(--line);padding:28px 24px;text-align:center;color:var(--muted);font-size:14px}
+/* Terminal */
+.term{border-radius:12px;overflow:hidden;border:1px solid var(--line2);background:#060609;margin:20px 0;max-width:720px;box-shadow:0 20px 50px -25px rgba(0,0,0,.9)}
+.term-bar{display:flex;align-items:center;gap:7px;padding:10px 14px;border-bottom:1px solid var(--line);background:#0c0c11}
+.term-bar i{width:10px;height:10px;border-radius:50%;background:#2a2a33}
+.term-bar i:nth-child(1){background:#ff5f57}.term-bar i:nth-child(2){background:#febc2e}.term-bar i:nth-child(3){background:#28c840}
+.term-bar span{margin-left:10px;font:500 .72rem var(--mono);color:var(--muted)}
+.term-bar button{all:unset;cursor:pointer;margin-left:auto;font:500 .7rem var(--mono);color:var(--muted);padding:3px 9px;border:1px solid var(--line2);border-radius:6px;transition:color .2s,border-color .2s}
+.term-bar button:hover{color:#fff;border-color:var(--blue)}
+.term pre{padding:16px 18px;font:400 .88rem/1.7 var(--mono);color:#e7e7ee;overflow-x:auto}
+.term pre .p{color:var(--teal)} .term pre .c{color:#6c6c7c}
 
-  @media (max-width:900px){
-    .wrap{grid-template-columns:1fr;gap:0}
-    nav.side{display:none}
-    .options,.try,.files,.shots{grid-template-columns:1fr}
-    .flow{flex-direction:column}.arrow{transform:rotate(90deg)}
-  }
+/* Galería de capturas */
+.shots{display:grid;grid-template-columns:repeat(2,1fr);gap:14px;margin:20px 0;max-width:880px}
+.shots.one{grid-template-columns:1fr}
+.shot{all:unset;cursor:zoom-in;display:block;border-radius:12px;overflow:hidden;border:1px solid var(--line2);background:#060609;position:relative;transition:transform .35s,border-color .35s,box-shadow .35s}
+.shot img{width:100%;height:auto}
+.shot.light{background:#fff}
+.shot:hover{transform:translateY(-3px);border-color:rgba(79,124,255,.6);box-shadow:0 18px 40px -18px rgba(79,124,255,.6)}
+.shot::after{content:"⤢";position:absolute;top:8px;right:8px;width:28px;height:28px;border-radius:8px;display:grid;place-items:center;font-size:.9rem;color:#fff;background:rgba(8,8,10,.75);border:1px solid var(--line2);opacity:0;transition:opacity .3s}
+.shot:hover::after{opacity:1}
+.cap{font-size:.84rem;color:var(--muted);margin-top:-6px;margin-bottom:18px}
+
+/* Parámetros */
+.params{display:grid;grid-template-columns:repeat(2,1fr);gap:12px;max-width:880px;margin:22px 0}
+.param{border:1px solid var(--line);border-radius:12px;padding:16px 18px;background:rgba(255,255,255,.015);transition:border-color .3s,background .3s}
+.param:hover{border-color:rgba(79,124,255,.4);background:rgba(79,124,255,.05)}
+.param code{display:inline-block;margin-bottom:8px}
+.param p{margin:0;font-size:.9rem}
+
+/* Escalera de modelos */
+.tiers{display:grid;gap:10px;max-width:880px;margin:22px 0}
+.tier{display:grid;grid-template-columns:1.3fr 1fr 1.3fr;gap:16px;align-items:center;border:1px solid var(--line);border-radius:12px;padding:14px 18px;background:rgba(255,255,255,.015);position:relative;overflow:hidden}
+.tier::before{content:"";position:absolute;left:0;top:0;bottom:0;width:var(--w);background:linear-gradient(90deg,rgba(79,124,255,.16),transparent);transition:width 1.2s cubic-bezier(.2,.7,.2,1)}
+.js .tier:not(.in)::before{width:0}
+.tier>*{position:relative}
+.tier .hw{font-size:.92rem}
+.tier .model{font:500 .95rem var(--mono);color:var(--pale)}
+.tier .q2{font-size:.85rem;color:var(--muted)}
+.tier.me{border-color:rgba(90,209,196,.45)}
+.tier.me .hw::after{content:"Equipo de pruebas";margin-left:10px;font:500 .64rem var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--teal);padding:2px 8px;border-radius:999px;border:1px solid rgba(90,209,196,.35)}
+.tiers-head,.step .tiers-head{display:grid;grid-template-columns:1.3fr 1fr 1.3fr;gap:16px;padding:0 18px;max-width:880px}
+.note{font-size:.88rem;color:var(--muted);border-left:2px solid var(--amber);padding:4px 0 4px 14px;max-width:720px;margin:10px 0 18px}
+
+/* Resultados */
+.res-grid{display:grid;grid-template-columns:1.2fr 1fr;gap:20px}
+.panel{border:1px solid var(--line);border-radius:18px;padding:28px;background:rgba(14,14,19,.75)}
+.panel>.label{display:block;margin-bottom:22px}
+.bar-row{margin-bottom:24px}
+.bar-row:last-child{margin-bottom:0}
+.bar-top{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px}
+.bar-top b{font-weight:500}.bar-top small{display:block;color:var(--muted);font:400 .78rem var(--mono)}
+.bar-top .v{font:400 2.2rem/1 var(--serif)}
+.track{height:12px;border-radius:999px;background:rgba(255,255,255,.05);overflow:hidden}
+.fill{height:100%;width:0;border-radius:999px;transition:width 1.4s cubic-bezier(.2,.7,.2,1)}
+.fill.g{background:linear-gradient(90deg,var(--cyan),var(--blue))}
+.fill.l{background:linear-gradient(90deg,var(--blue),var(--violet))}
+.said{margin-top:8px;font:400 1.05rem var(--serif);color:var(--pale)}
+.budget .big{font:400 4.2rem/1 var(--serif);margin:4px 0 6px}
+.budget p{color:var(--muted);font-size:.93rem}
+.cycle{margin:22px 0 10px;height:14px;border-radius:999px;background:repeating-linear-gradient(90deg,rgba(255,255,255,.06) 0 calc(6.6667% - 2px),transparent calc(6.6667% - 2px) 6.6667%);position:relative;overflow:hidden}
+.cycle i{position:absolute;left:0;top:0;bottom:0;width:0;background:linear-gradient(90deg,var(--cyan),var(--teal));border-radius:999px;box-shadow:0 0 12px rgba(34,211,238,.8);transition:width 1.4s .3s}
+.cycle-l{display:flex;justify-content:space-between;font:500 .72rem var(--mono);color:var(--muted)}
+.res-note{margin-top:20px}
+
+/* Problemas */
+.bugs details{border:1px solid var(--line);border-radius:16px;margin-bottom:12px;background:rgba(14,14,19,.7);transition:border-color .3s,background .3s;overflow:hidden}
+.bugs details:hover{border-color:var(--line2)}
+.bugs details[open]{border-color:rgba(79,124,255,.35);background:linear-gradient(120deg,rgba(79,124,255,.06),rgba(14,14,19,.8) 50%)}
+.bugs summary{list-style:none;cursor:pointer;padding:22px 24px;display:grid;grid-template-columns:48px 1fr auto auto;gap:16px;align-items:center}
+.bugs summary::-webkit-details-marker{display:none}
+.bugs summary .n{font:500 .8rem var(--mono);color:var(--muted)}
+.bugs summary .t{font-size:1.08rem}
+.pill2{font:500 .68rem var(--mono);letter-spacing:.06em;text-transform:uppercase;padding:4px 10px;border-radius:999px;color:var(--teal);background:rgba(90,209,196,.1);border:1px solid rgba(90,209,196,.3)}
+.bugs summary::after{content:"+";color:var(--muted);font:300 1.6rem/1 var(--sans);transition:transform .3s,color .3s}
+.bugs details[open] summary::after{transform:rotate(45deg);color:var(--violet)}
+.bug-body{padding:0 24px 24px 88px;display:grid;gap:14px}
+.pcs{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.pc{border-radius:12px;padding:14px 16px;border:1px solid var(--line);font-size:.92rem;color:var(--muted)}
+.pc .label{display:block;margin-bottom:6px}
+.pc.a .label{color:var(--red)} .pc.b .label{color:var(--amber)} .pc.c .label{color:var(--teal)}
+.pc.c{border-color:rgba(90,209,196,.3);background:rgba(90,209,196,.04)}
+
+/* Pruébalo */
+.lab{border-radius:22px;padding:42px;position:relative;overflow:hidden;
+  background:linear-gradient(#0d0e15,#0d0e15) padding-box,linear-gradient(140deg,rgba(79,124,255,.6),rgba(255,255,255,.05) 45%,rgba(155,123,255,.55)) border-box;border:1px solid transparent}
+.lab::before{content:"";position:absolute;left:50%;top:42%;width:620px;height:420px;transform:translate(-50%,-50%);background:radial-gradient(closest-side,rgba(90,100,255,.2),transparent);pointer-events:none}
+.lab-in{position:relative;display:grid;grid-template-columns:1fr 1fr;gap:40px;align-items:center}
+.soon{display:inline-flex;align-items:center;gap:8px;font:500 .72rem var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--amber);padding:5px 12px;border-radius:999px;border:1px solid rgba(255,184,107,.3);background:rgba(255,184,107,.07);margin-bottom:18px}
+.lab h3{font:400 2.4rem/1.1 var(--serif);margin-bottom:14px}
+.lab p{color:var(--muted);margin-bottom:22px}
+.mic-zone{display:grid;place-items:center;gap:56px;padding:40px 0}
+.mic{position:relative;width:132px;height:132px;border-radius:50%;border:0;cursor:not-allowed;background:var(--grad);display:grid;place-items:center;
+  box-shadow:0 20px 50px -10px rgba(110,110,255,.8),inset 0 2px 0 rgba(255,255,255,.25)}
+.mic svg{width:46px;height:46px;stroke:#fff;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.mic::before,.mic::after{content:"";position:absolute;inset:0;border-radius:50%;border:2px solid rgba(124,140,255,.6);animation:ring 2.6s ease-out infinite}
+.mic::after{animation-delay:1.3s}
+@keyframes ring{0%{transform:scale(1);opacity:.8}100%{transform:scale(1.9);opacity:0}}
+.mic-zone small{font:500 .74rem var(--mono);color:var(--muted);letter-spacing:.06em;text-transform:uppercase}
+.out{border:1px solid var(--line);border-radius:12px;padding:14px 16px;background:rgba(0,0,0,.35);font:400 .88rem/1.8 var(--mono);color:var(--muted)}
+.out b{color:var(--pale);font-weight:400}
+
+/* Código */
+.files{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-bottom:26px}
+.file{border:1px solid var(--line);border-radius:16px;padding:22px;background:rgba(14,14,19,.75);transition:transform .3s,border-color .3s,box-shadow .3s;display:block}
+.file:hover{transform:translateY(-4px);border-color:rgba(79,124,255,.5);box-shadow:0 20px 40px -20px rgba(79,124,255,.6)}
+.file .ext{display:inline-grid;place-items:center;width:40px;height:40px;border-radius:10px;font:500 .72rem var(--mono);background:rgba(79,124,255,.12);border:1px solid rgba(79,124,255,.3);color:var(--pale);margin-bottom:16px}
+.file b{display:block;font:500 .95rem var(--mono)}
+.file span{display:block;color:var(--muted);font-size:.88rem;margin-top:6px}
+.file em{display:block;margin-top:14px;font-style:normal;font-size:.84rem;color:var(--soft)}
+
+/* Cierre */
+.end{text-align:center;border-bottom:0;overflow:hidden}
+.end::before{content:"";position:absolute;left:50%;top:50%;width:760px;height:380px;transform:translate(-50%,-50%);background:radial-gradient(closest-side,rgba(110,110,255,.2),transparent);pointer-events:none}
+.end .wrap{position:relative}
+.end img{width:64px;margin:0 auto 26px;animation:float 7s ease-in-out infinite;filter:drop-shadow(0 16px 30px rgba(20,40,160,.6))}
+@keyframes float{50%{transform:translateY(-8px)}}
+.end h2{max-width:16ch;margin:0 auto 16px}
+.end p{color:var(--muted);max-width:520px;margin:0 auto 34px}
+footer{padding:30px 0;color:var(--muted);font-size:.85rem;position:relative}
+footer::before{content:"";position:absolute;top:0;left:0;right:0;height:1px;background:linear-gradient(90deg,transparent,var(--blue),var(--violet),transparent);opacity:.5}
+footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
+footer a:hover{color:var(--text)}
+
+/* Visor de imágenes */
+.lightbox{position:fixed;inset:0;z-index:200;background:rgba(4,4,8,.88);backdrop-filter:blur(8px);display:grid;place-items:center;padding:4vw;opacity:0;pointer-events:none;transition:opacity .3s;cursor:zoom-out}
+.lightbox.on{opacity:1;pointer-events:auto}
+.lightbox img{max-width:100%;max-height:86vh;border-radius:12px;border:1px solid var(--line2);box-shadow:0 30px 80px rgba(0,0,0,.7);transform:scale(.96);transition:transform .3s}
+.lightbox.on img{transform:none}
+.lightbox p{color:var(--muted);font-size:.88rem;margin-top:14px;text-align:center}
+
+/* Aparición al hacer scroll */
+.js .reveal{opacity:0;transform:translateY(22px);transition:opacity .8s ease,transform .8s cubic-bezier(.2,.7,.2,1)}
+.js .reveal.in{opacity:1;transform:none}
+.js .reveal.d1{transition-delay:.1s}.js .reveal.d2{transition-delay:.2s}.js .reveal.d3{transition-delay:.3s}
+
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation:none!important;transition:none!important}
+  .js .reveal{opacity:1;transform:none} html{scroll-behavior:auto}
+}
+@media(max-width:900px){
+  .hero-grid,.res-grid,.lab-in,.final,.versus{grid-template-columns:1fr}
+  .stats{grid-template-columns:1fr 1fr}.stat:nth-child(2){border-right:0}.stat:nth-child(-n+2){border-bottom:1px solid var(--line)}
+  .head{grid-template-columns:1fr;gap:12px}
+  .flow{grid-template-columns:1fr}.wire{width:2px;height:40px;justify-self:center;margin:6px 0}
+  .wire::after{left:-3px!important;animation-name:travelv}
+  .options,.files,.flow-note,.params,.pcs{grid-template-columns:1fr}
+  .shots{grid-template-columns:1fr}
+  .nav nav a:not(.cta){display:none}
+  .step{padding-left:64px}.tl-line{left:19px}.step .num{width:40px;height:40px}
+  .tier,.tiers-head{grid-template-columns:1fr 1fr}.tier .q2,.tiers-head span:last-child{display:none}
+  .bug-body{padding:0 20px 22px}.bugs summary{grid-template-columns:36px 1fr auto}.bugs summary .pill2{display:none}
+  section{padding:84px 0}.hero{padding:70px 0}.lab{padding:28px}
+}
+@keyframes travelv{0%{top:0;opacity:0}12%{opacity:1}88%{opacity:1}100%{top:calc(100% - 8px);opacity:0}}
 </style>
 </head>
 <body>
 
-<header class="hero">
-  <div class="hero-in">
-    <span class="tag">Proyecto Intermodular · 2º SMR</span>
-    <h1>Barney · <span>módulo de voz</span></h1>
-    <p class="lead">Cómo Barney convierte lo que dice el usuario en texto que Claude puede entender y ejecutar. Decisiones de diseño, construcción paso a paso, resultados y problemas resueltos.</p>
-    <p class="meta">Responsable: Ismael Estévez · Diciembre de 2026</p>
+<div class="progress" id="progress"></div>
 
-    <div class="flow" aria-label="Recorrido del audio">
-      <div class="node"><b>Micrófono</b><small>Se elige en los ajustes de Barney</small></div>
-      <div class="arrow">→</div>
-      <div class="node"><b>Grabadora de Barney</b><small>Barney graba el audio él mismo</small></div>
-      <div class="arrow">→</div>
-      <div class="split">
-        <div class="node groq"><b>Groq (API) · por defecto</b><small>whisper-large-v3-turbo</small></div>
-        <div class="node local"><b>Local · opcional</b><small>faster-whisper, según el equipo</small></div>
-      </div>
-      <div class="arrow">→</div>
-      <div class="node"><b>Texto</b><small>Se envía a Claude</small></div>
-    </div>
+<header class="nav">
+  <div class="wrap">
+    <a href="#inicio" class="brand"><img src="logo.png" alt=""> Barney <small>Voz</small></a>
+    <nav>
+      <a href="#recorrido">Recorrido</a>
+      <a href="#diseno">Diseño</a>
+      <a href="#construccion">Construcción</a>
+      <a href="#resultados">Resultados</a>
+      <a href="#problemas">Problemas</a>
+      <a href="https://barneymodular-byte.github.io/BarneyWeb/" class="cta">Web de Barney ↗</a>
+    </nav>
   </div>
 </header>
 
-<div class="wrap">
-  <nav class="side" aria-label="Índice">
-    <a href="#diseno">Decisión de diseño</a>
-    <a href="#pasos">Construcción paso a paso</a>
-    <a class="sub" href="#paso1">1. Entorno</a>
-    <a class="sub" href="#paso2">2. Cuenta de Groq</a>
-    <a class="sub" href="#paso3">3. Transcripción Groq</a>
-    <a class="sub" href="#paso4">4. Transcripción local</a>
-    <a href="#resultados">Resultados</a>
-    <a href="#problemas">Problemas resueltos</a>
-    <a href="#prueba">Pruébalo</a>
-    <a href="#codigo">Código</a>
-  </nav>
+<main id="inicio">
 
-  <main>
+  <!-- ================= HERO ================= -->
+  <section class="hero" style="border-bottom:0">
+    <div class="wrap hero-grid">
+      <div class="reveal">
+        <span class="chip"><i></i> Módulo de voz · Ismael Estévez</span>
+        <h1>De tu voz al texto, <em>en medio segundo.</em></h1>
+        <p class="lead">Así convierte Barney lo que dices en una orden que Claude puede entender y ejecutar. Las decisiones que tomamos, cómo se construyó paso a paso y todo lo que salió mal por el camino.</p>
+        <div class="actions">
+          <a href="#construccion" class="btn">Ver cómo se hizo →</a>
+          <a href="#prueba" class="link">Pruébalo ↓</a>
+        </div>
+      </div>
 
-    <!-- ================= DISEÑO ================= -->
-    <section id="diseno">
-      <div class="kicker">Antes de programar</div>
-      <h2>Decisión de diseño</h2>
-      <p>El módulo de voz convierte el audio del micrófono del usuario en texto. Ese texto lo procesa la Inteligencia Artificial de Barney, que ejecuta la orden directamente en el ordenador.</p>
+      <div class="voice reveal d2" id="voice" aria-hidden="true">
+        <div class="voice-top">
+          <span class="rec"><i></i> Escuchando</span>
+          <img class="voice-logo" src="logo.png" alt="">
+        </div>
+        <div class="wave" id="wave"></div>
+        <div class="arrow-down">↓ whisper-large-v3-turbo · <b>Groq</b></div>
+        <div class="transcript"><span id="typed"></span><span class="cur"></span></div>
+        <div class="voice-foot"><span>Texto → Claude</span><span>Estado <b id="ms">listo</b></span></div>
+      </div>
+    </div>
 
-      <h3>¿Quién graba el audio?</h3>
-      <p>Al principio pensé que el audio llegara ya transcrito a Barney desde otra aplicación. Lo descarté porque el usuario tendría que configurar su micrófono en esa aplicación aparte, como un proceso separado de Barney.</p>
-      <p>Por eso decidí que sea <strong>la propia aplicación de Barney la que grabe el audio</strong>. Así la transcripción queda integrada dentro de Barney: la respuesta llega directamente y los dispositivos de entrada y salida se configuran en un único sitio, los ajustes de Barney.</p>
+    <div class="wrap" style="margin-top:80px">
+      <div class="stats reveal">
+        <div class="stat"><b><span class="count" data-to="0.51" data-dec="2">0</span> s</b><span>Transcripción con Groq</span></div>
+        <div class="stat"><b><span class="count" data-to="0.62" data-dec="2">0</span> s</b><span>Transcripción local en el procesador</span></div>
+        <div class="stat"><b><span class="count" data-to="4">0</span></b><span>Pasos de construcción</span></div>
+        <div class="stat"><b><span class="count" data-to="5">0</span></b><span>Problemas encontrados y resueltos</span></div>
+      </div>
+    </div>
+  </section>
 
-      <h3>¿Quién transcribe el audio?</h3>
-      <p>Con la grabación dentro de Barney, tenía tres opciones para la transcripción:</p>
+  <!-- ================= 01 RECORRIDO ================= -->
+  <section id="recorrido">
+    <div class="wrap">
+      <div class="head reveal">
+        <span class="label dot">01 — Recorrido</span>
+        <div>
+          <h2>Del micrófono a Claude, <em>en cuatro piezas</em></h2>
+          <p>Barney graba siempre el audio él mismo. Lo único que cambia es quién lo transcribe: un modelo en la nube o uno en tu propio ordenador. Cambia de motor para ver la diferencia.</p>
+        </div>
+      </div>
 
+      <div class="reveal">
+        <div class="switch" id="engSwitch" role="tablist">
+          <span class="pill"></span>
+          <button class="on" data-e="groq" role="tab">Groq · por defecto</button>
+          <button data-e="local" role="tab">Local · opcional</button>
+        </div>
+
+        <div class="flow">
+          <div class="node">
+            <div class="ico"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></div>
+            <h3>Micrófono</h3>
+            <p>Se elige en los ajustes de Barney. Nada que configurar fuera.</p>
+          </div>
+          <div class="wire"></div>
+          <div class="node">
+            <div class="ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3" fill="#b6c4ff"/></svg></div>
+            <h3>Grabadora de Barney</h3>
+            <p>Graba mientras pulsas el botón de la app o del macro pad.</p>
+          </div>
+          <div class="wire" style="--d:.8s"></div>
+          <div class="node engine" id="engNode">
+            <div class="ico"><svg viewBox="0 0 24 24"><path d="M3 12h2M7 8v8M11 5v14M15 9v6M19 11v2"/></svg></div>
+            <div class="swap" id="engText">
+              <h3>Groq · whisper-large-v3-turbo</h3>
+              <p>El audio viaja a los servidores de Groq y vuelve como texto. Igual de rápido en cualquier equipo.</p>
+              <span class="tagline">Nube · API</span>
+            </div>
+          </div>
+          <div class="wire" style="--d:1.6s"></div>
+          <div class="node">
+            <div class="ico"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h13"/></svg></div>
+            <h3>Texto → Claude</h3>
+            <p>La orden escrita llega a Claude, que la ejecuta en el ordenador.</p>
+          </div>
+        </div>
+
+        <div class="flow-note" id="engFacts">
+          <div class="fact"><span class="label">Necesita</span><b id="f1">Internet</b></div>
+          <div class="fact"><span class="label">Coste</span><b id="f2">≈ 0,04 $ / hora de audio</b></div>
+          <div class="fact"><span class="label">Privacidad</span><b id="f3">La voz sale del equipo</b></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 02 DISEÑO ================= -->
+  <section id="diseno">
+    <div class="wrap">
+      <div class="head reveal">
+        <span class="label dot">02 — Decisión de diseño</span>
+        <div>
+          <h2>Antes de programar, <em>dos preguntas</em></h2>
+          <p>El módulo de voz convierte el audio del usuario en texto, que la IA de Barney procesa para ejecutar la orden en el ordenador. Primero había que decidir cómo encajarlo dentro de Barney.</p>
+        </div>
+      </div>
+
+      <div class="q reveal"><span>A</span><h3>¿Quién graba el audio?</h3></div>
+      <div class="versus">
+        <div class="vcard bad reveal">
+          <span class="label">Idea inicial · descartada</span>
+          <h4>Que el audio llegue ya transcrito desde otra aplicación</h4>
+          <p>El usuario tendría que conectar su micrófono a esa aplicación aparte, como un proceso separado de Barney.</p>
+        </div>
+        <div class="vcard good reveal d1">
+          <span class="label">Decisión</span>
+          <h4>Barney graba el audio él mismo</h4>
+          <p>La transcripción queda integrada dentro de Barney: la respuesta llega directamente y los dispositivos de entrada y salida se configuran en un solo sitio, los ajustes de Barney.</p>
+        </div>
+      </div>
+
+      <div class="q reveal"><span>B</span><h3>¿Quién transcribe el audio?</h3></div>
       <div class="options">
-        <div class="opt">
+        <div class="opt reveal">
+          <span class="n">Opción 01</span>
           <h4>Conectar Handy</h4>
-          <p>Aplicación gratuita y de código abierto que transcribe en local en muchos idiomas.</p>
-          <p>Problema: no puede enviar el texto a otra aplicación (lo pega en la ventana activa), y el usuario tendría que instalarla y configurarla aparte.</p>
-          <span class="verdict no">Descartada</span>
+          <ul>
+            <li class="p">Gratuita y de código abierto</li>
+            <li class="p">Transcribe en local muchos idiomas</li>
+            <li class="m">No puede enviar el texto a otra aplicación: lo pega en la ventana activa</li>
+            <li class="m">El usuario tendría que instalarla y configurarla aparte</li>
+          </ul>
+          <span class="verdict v-no">Descartada</span>
         </div>
-        <div class="opt">
+        <div class="opt reveal d1">
+          <span class="n">Opción 02</span>
           <h4>IA local</h4>
-          <p>Gratis, privada y sin conexión, porque se ejecuta en el propio ordenador.</p>
-          <p>Problema: en equipos poco potentes los modelos que más aciertan tardan demasiado. Con una gráfica NVIDIA va mucho más rápido, pero no todos los usuarios la tienen.</p>
-          <span class="verdict alt">Opción secundaria</span>
+          <ul>
+            <li class="p">Gratis, privada y sin conexión</li>
+            <li class="p">Con gráfica NVIDIA va muy rápido</li>
+            <li class="m">En equipos poco potentes, los modelos que más aciertan tardan demasiado</li>
+            <li class="m">No todos los usuarios tienen buena gráfica</li>
+          </ul>
+          <span class="verdict v-alt">Opción secundaria</span>
         </div>
-        <div class="opt chosen">
+        <div class="opt chosen reveal d2">
+          <span class="n">Opción 03</span>
           <h4>Groq por API</h4>
-          <p>Plataforma que ejecuta modelos de IA por API, como <code>whisper-large-v3-turbo</code>, por unos 0,04 $ por hora de audio.</p>
-          <p>Necesita internet, pero Barney ya lo necesita para usar la API de Claude.</p>
-          <span class="verdict yes">Elegida por defecto</span>
+          <ul>
+            <li class="p">Modelo grande y preciso: <code>whisper-large-v3-turbo</code></li>
+            <li class="p">Muy barato, unos 0,04 $ por hora de audio</li>
+            <li class="p">Igual de rápido en cualquier equipo</li>
+            <li class="m">Necesita internet, aunque Barney ya lo necesita para Claude</li>
+          </ul>
+          <span class="verdict v-yes">Por defecto</span>
         </div>
       </div>
 
-      <div class="callout">
-        <strong>Decisión final.</strong> Groq por API será la opción <strong>predeterminada</strong>, porque es rápida, muy barata y es la única que funciona igual en cualquier equipo con Windows 11. Quien tenga un equipo potente podrá activar la <strong>transcripción local</strong> en los ajustes: la aplicación detecta los componentes del ordenador, elige el modelo que mejor se adapta y avisa de la calidad esperada respecto a la opción por API.
-      </div>
-      <div class="callout warn">
-        <strong>Privacidad.</strong> En el modo API la voz sale del ordenador hacia los servidores de Groq; en el modo local no. El usuario debe ser informado de ello.
-      </div>
-    </section>
-
-    <!-- ================= PASOS ================= -->
-    <section id="pasos">
-      <div class="kicker">Construcción</div>
-      <h2>Paso a paso</h2>
-      <p>Cada paso es un script pequeño que funciona por sí solo. No se pasa al siguiente hasta comprobar que el anterior funciona.</p>
-
-      <!-- Paso 1 -->
-      <div class="step" id="paso1">
-        <div class="step-head"><div class="num">1</div><h3>Preparación del entorno</h3></div>
-        <p>Con Python instalado, he creado la carpeta que contiene todo el módulo de voz, <code>barney-voz</code>, y dentro un <strong>entorno virtual</strong>.</p>
-        <pre>mkdir barney-voz
-cd barney-voz
-py -m venv .venv
-.venv\Scripts\activate</pre>
-        <p>Un entorno virtual es un espacio aislado donde se instalan las librerías que necesita Barney sin mezclarse con las del resto del ordenador. Así evitamos conflictos de versiones y cualquier compañero puede reproducir el mismo entorno en su equipo. Cuando está activado, la terminal muestra <code>(.venv)</code> al principio.</p>
-        <div class="shots">
-          <figure><a href="img/p1-carpeta.png" target="_blank"><img src="img/p1-carpeta.png" alt="Creación de la carpeta barney-voz" loading="lazy"></a></figure>
-          <figure><a href="img/p1-venv.png" target="_blank"><img src="img/p1-venv.png" alt="Creación del entorno virtual" loading="lazy"></a></figure>
+      <div class="final">
+        <div class="box main reveal">
+          <span class="label">Decisión final</span>
+          <p>Groq por API será la opción <strong>predeterminada</strong>: rápida, muy barata y la única que funciona igual en cualquier equipo con Windows 11. Quien tenga un ordenador potente podrá activar la <strong>transcripción local</strong>: Barney detecta sus componentes, elige el modelo que mejor encaja y le avisa de la calidad esperada frente a la opción por API.</p>
         </div>
-        <figure><a href="img/p1-activar.png" target="_blank"><img src="img/p1-activar.png" alt="Entorno virtual activado" loading="lazy"></a><figcaption>Entorno activado: aparece (.venv) al principio de la línea.</figcaption></figure>
+        <div class="box warn reveal d1">
+          <span class="label">Privacidad</span>
+          <p>En el modo API la voz sale del ordenador hacia los servidores de Groq; en el modo local, no. Barney debe informar al usuario.</p>
+        </div>
       </div>
+    </div>
+  </section>
 
-      <!-- Paso 2 -->
-      <div class="step" id="paso2">
-        <div class="step-head"><div class="num">2</div><h3>Cuenta de Groq y clave guardada de forma segura</h3></div>
-        <p>He creado una cuenta en Groq con la cuenta de Google del proyecto y he generado una <strong>clave API</strong>: la credencial que identifica a Barney cuando envía audio para transcribir.</p>
-        <div class="shots">
-          <figure class="light"><a href="img/p2-crear-clave.png" target="_blank"><img src="img/p2-crear-clave.png" alt="Botón Crear clave API en Groq" loading="lazy"></a></figure>
-          <figure class="light"><a href="img/p2-clave-creada.png" target="_blank"><img src="img/p2-clave-creada.png" alt="Clave API creada (tapada)" loading="lazy"></a><figcaption>La clave se tapa: quien la tenga puede gastar el saldo de la cuenta.</figcaption></figure>
-        </div>
-        <p>Después he instalado la librería oficial de Groq y <code>python-dotenv</code>, y he actualizado pip:</p>
-        <pre>pip install groq python-dotenv</pre>
-        <figure><a href="img/p2-pip-groq.png" target="_blank"><img src="img/p2-pip-groq.png" alt="Instalación de groq y python-dotenv" loading="lazy"></a></figure>
-        <figure><a href="img/p2-pip-actualizar.png" target="_blank"><img src="img/p2-pip-actualizar.png" alt="Actualización de pip" loading="lazy"></a></figure>
-        <p>La clave <strong>no se escribe dentro del código</strong>. Se guarda en un archivo oculto <code>.env</code>:</p>
-        <pre>GROQ_API_KEY=gsk_...</pre>
-        <div class="shots">
-          <figure><a href="img/p2-crear-env.png" target="_blank"><img src="img/p2-crear-env.png" alt="Creación del archivo .env" loading="lazy"></a></figure>
-          <figure><a href="img/p2-contenido-env.png" target="_blank"><img src="img/p2-contenido-env.png" alt="Contenido del .env con la clave tapada" loading="lazy"></a></figure>
-        </div>
-        <p>Y ese archivo se incluye en <code>.gitignore</code> para que nunca se suba a GitHub. Si la clave se publicara, cualquiera podría usar nuestra cuenta.</p>
-        <pre>.env
-.venv/</pre>
-        <div class="shots">
-          <figure><a href="img/p2-crear-gitignore.png" target="_blank"><img src="img/p2-crear-gitignore.png" alt="Creación del .gitignore" loading="lazy"></a></figure>
-          <figure><a href="img/p2-contenido-gitignore.png" target="_blank"><img src="img/p2-contenido-gitignore.png" alt="Contenido del .gitignore" loading="lazy"></a></figure>
+  <!-- ================= 03 CONSTRUCCIÓN ================= -->
+  <section id="construccion">
+    <div class="wrap">
+      <div class="head reveal">
+        <span class="label dot">03 — Construcción</span>
+        <div>
+          <h2>Paso a paso, <em>desde cero</em></h2>
+          <p>Cada paso es un script pequeño que funciona por sí solo. No se pasa al siguiente hasta comprobar que el anterior funciona.</p>
         </div>
       </div>
 
-      <!-- Paso 3 -->
-      <div class="step" id="paso3">
-        <div class="step-head"><div class="num">3</div><h3>Primera transcripción con Groq</h3></div>
-        <p>Primero necesitaba un audio de prueba. Como no tenía micrófono en el ordenador, grabé la orden <em>"Barney, abre Spotify"</em> con el móvil, me la envié por WhatsApp y la guardé en la carpeta como <code>prueba.ogg</code>.</p>
-        <figure class="light" style="max-width:260px"><a href="img/p3-audio-whatsapp.png" target="_blank"><img src="img/p3-audio-whatsapp.png" alt="Audio de WhatsApp de 2 segundos" loading="lazy"></a></figure>
-        <p>Después creé con Visual Studio Code el script <code>transcripcion.py</code>, que envía el audio a Groq y muestra el texto y el tiempo. Cada línea lleva un comentario que explica lo que hace. Los parámetros más importantes son:</p>
-        <table>
-          <tr><th>Parámetro</th><th>Para qué sirve</th></tr>
-          <tr><td><code>model="whisper-large-v3-turbo"</code></td><td>Modelo de Whisper que ejecuta Groq.</td></tr>
-          <tr><td><code>language="es"</code></td><td>Indica que el audio está en español: acierta más y no pierde tiempo detectando el idioma.</td></tr>
-          <tr><td><code>prompt=PISTA</code></td><td>Texto de contexto con palabras típicas de Barney (Spotify, Chrome…) para que las escriba bien.</td></tr>
-          <tr><td><code>temperature=0</code></td><td>Resultado lo más estable y literal posible.</td></tr>
-          <tr><td><code>time.perf_counter()</code></td><td>Mide el tiempo desde que se envía el audio hasta que llega el texto, incluido el viaje por internet.</td></tr>
-        </table>
-        <figure><a href="img/p3-codigo-1.png" target="_blank"><img src="img/p3-codigo-1.png" alt="Código de transcripcion.py, parte 1" loading="lazy"></a></figure>
-        <figure><a href="img/p3-codigo-2.png" target="_blank"><img src="img/p3-codigo-2.png" alt="Código de transcripcion.py, parte 2" loading="lazy"></a></figure>
-        <pre>python transcripcion.py</pre>
-        <figure><a href="img/p3-resultado.png" target="_blank"><img src="img/p3-resultado.png" alt="Resultado: Bárney, abre Spotify. Ha tardado 0.51 segundos" loading="lazy"></a><figcaption>Este es el texto que recibirá Barney, y el tiempo que ha tardado la petición.</figcaption></figure>
+      <div class="timeline" id="timeline">
+        <div class="tl-line"><div class="tl-fill" id="tlFill"></div></div>
+
+        <!-- Paso 1 -->
+        <article class="step" id="paso1">
+          <div class="num">01</div>
+          <span class="label">Paso 01 · Entorno</span>
+          <h3>Preparar el entorno de trabajo</h3>
+          <p>Con Python instalado, creé la carpeta que contiene todo el módulo, <code>barney-voz</code>, y dentro un <strong>entorno virtual</strong>: un espacio aislado donde se instalan las librerías de Barney sin mezclarse con las del resto del ordenador. Así evitamos conflictos de versiones y cualquier compañero puede reproducir el mismo entorno.</p>
+          <div class="term">
+            <div class="term-bar"><i></i><i></i><i></i><span>cmd</span><button data-copy>Copiar</button></div>
+<pre><span class="p">&gt;</span> mkdir barney-voz
+<span class="p">&gt;</span> cd barney-voz
+<span class="p">&gt;</span> py -m venv .venv
+<span class="p">&gt;</span> .venv\Scripts\activate</pre>
+          </div>
+          <div class="shots">
+            <button class="shot" data-cap="Creación de la carpeta"><img src="img/p1-carpeta.png" alt="Creación de la carpeta barney-voz" loading="lazy"></button>
+            <button class="shot" data-cap="Creación del entorno virtual"><img src="img/p1-venv.png" alt="Creación del entorno virtual" loading="lazy"></button>
+          </div>
+          <div class="shots one" style="max-width:520px">
+            <button class="shot" data-cap="Entorno activado: aparece (.venv) al principio de la línea"><img src="img/p1-activar.png" alt="Entorno virtual activado" loading="lazy"></button>
+          </div>
+          <p class="cap">Cuando el entorno está activado, la terminal muestra <code>(.venv)</code> al principio de la línea.</p>
+        </article>
+
+        <!-- Paso 2 -->
+        <article class="step" id="paso2">
+          <div class="num">02</div>
+          <span class="label">Paso 02 · Groq</span>
+          <h3>Cuenta de Groq y una clave bien guardada</h3>
+          <p>Creé una cuenta en Groq con la cuenta de Google del proyecto y generé una <strong>clave API</strong>: la credencial que identifica a Barney cuando envía audio para transcribir. Quien la tenga puede gastar el saldo de la cuenta, así que nunca se comparte.</p>
+          <div class="shots">
+            <button class="shot light" data-cap="Crear la clave API en la consola de Groq"><img src="img/p2-crear-clave.png" alt="Botón Crear clave API" loading="lazy"></button>
+            <button class="shot light" data-cap="Clave creada (tapada en la captura)"><img src="img/p2-clave-creada.png" alt="Clave API creada, tapada" loading="lazy"></button>
+          </div>
+          <p>Instalé la librería oficial de Groq y <code>python-dotenv</code>, que permite leer la clave desde un archivo aparte.</p>
+          <div class="term">
+            <div class="term-bar"><i></i><i></i><i></i><span>cmd · (.venv)</span><button data-copy>Copiar</button></div>
+<pre><span class="p">&gt;</span> pip install groq python-dotenv</pre>
+          </div>
+          <div class="shots one">
+            <button class="shot" data-cap="Instalación de las librerías"><img src="img/p2-pip-groq.png" alt="pip install groq python-dotenv" loading="lazy"></button>
+            <button class="shot" data-cap="Actualización de pip"><img src="img/p2-pip-actualizar.png" alt="Actualización de pip" loading="lazy"></button>
+          </div>
+          <p>La clave <strong>no se escribe dentro del código</strong>. Va en un archivo oculto <code>.env</code>, y ese archivo se añade a <code>.gitignore</code> para que nunca se suba a GitHub.</p>
+          <div class="shots">
+            <button class="shot" data-cap="Creación del archivo .env"><img src="img/p2-crear-env.png" alt="Crear .env" loading="lazy"></button>
+            <button class="shot" data-cap="Contenido del .env (clave tapada)"><img src="img/p2-contenido-env.png" alt="Contenido del .env" loading="lazy"></button>
+            <button class="shot" data-cap="Creación del .gitignore"><img src="img/p2-crear-gitignore.png" alt="Crear .gitignore" loading="lazy"></button>
+            <button class="shot" data-cap="Contenido del .gitignore"><img src="img/p2-contenido-gitignore.png" alt="Contenido del .gitignore" loading="lazy"></button>
+          </div>
+        </article>
+
+        <!-- Paso 3 -->
+        <article class="step" id="paso3">
+          <div class="num">03</div>
+          <span class="label">Paso 03 · Primera transcripción</span>
+          <h3>La primera frase que Barney entiende</h3>
+          <p>Para probar hacía falta un audio. Sin micrófono en el ordenador, grabé <em>«Barney, abre Spotify»</em> con el móvil, me lo envié por WhatsApp y lo guardé como <code>prueba.ogg</code>. Después escribí en Visual Studio Code el script <code>transcripcion.py</code>, que envía el audio a Groq y muestra el texto y el tiempo.</p>
+          <div class="shots one" style="max-width:280px">
+            <button class="shot light" data-cap="Audio de prueba de 2 segundos grabado con el móvil"><img src="img/p3-audio-whatsapp.png" alt="Audio de WhatsApp" loading="lazy"></button>
+          </div>
+          <div class="params">
+            <div class="param"><code>model="whisper-large-v3-turbo"</code><p class="muted">El modelo de Whisper que ejecuta Groq.</p></div>
+            <div class="param"><code>language="es"</code><p class="muted">Indica el idioma: acierta más y no pierde tiempo detectándolo.</p></div>
+            <div class="param"><code>prompt=PISTA</code><p class="muted">Contexto con palabras de Barney (Spotify, Chrome…) para que las escriba bien.</p></div>
+            <div class="param"><code>temperature=0</code><p class="muted">Resultado lo más estable y literal posible.</p></div>
+          </div>
+          <div class="shots">
+            <button class="shot" data-cap="transcripcion.py · parte 1"><img src="img/p3-codigo-1.png" alt="Código transcripcion.py parte 1" loading="lazy"></button>
+            <button class="shot" data-cap="transcripcion.py · parte 2"><img src="img/p3-codigo-2.png" alt="Código transcripcion.py parte 2" loading="lazy"></button>
+          </div>
+          <div class="term">
+            <div class="term-bar"><i></i><i></i><i></i><span>cmd · (.venv)</span><button data-copy>Copiar</button></div>
+<pre><span class="p">&gt;</span> python transcripcion.py
+Texto:  Bárney, abre Spotify.
+Ha tardado 0.51 segundos</pre>
+          </div>
+          <p>El tiempo incluye el envío por internet: es el retraso real que notará el usuario.</p>
+        </article>
+
+        <!-- Paso 4 -->
+        <article class="step" id="paso4">
+          <div class="num">04</div>
+          <span class="label">Paso 04 · Transcripción local</span>
+          <h3>Un modelo a la medida de cada ordenador</h3>
+          <p>Con Groq funcionando, hice la segunda opción: transcribir <strong>en el propio equipo</strong>, sin internet, con <code>faster-whisper</code>, una versión optimizada de Whisper que funciona en el procesador.</p>
+          <div class="term">
+            <div class="term-bar"><i></i><i></i><i></i><span>cmd · (.venv)</span><button data-copy>Copiar</button></div>
+<pre><span class="p">&gt;</span> pip install faster-whisper psutil</pre>
+          </div>
+          <p>Como cada usuario tiene un ordenador distinto, <code>transcripcion_local.py</code> revisa primero los componentes y elige el modelo más grande que el equipo puede mover en un tiempo razonable.</p>
+          <div class="tiers-head label"><span>Equipo detectado</span><span>Modelo</span><span>Aviso al usuario</span></div>
+          <div class="tiers">
+            <div class="tier reveal" style="--w:100%"><span class="hw">Gráfica NVIDIA</span><span class="model">large-v3-turbo</span><span class="q2">Calidad similar a Groq</span></div>
+            <div class="tier reveal" style="--w:70%"><span class="hw">≥ 15 GB RAM y ≥ 8 núcleos</span><span class="model">small</span><span class="q2">Algo inferior a Groq</span></div>
+            <div class="tier me reveal" style="--w:45%"><span class="hw">≥ 7,5 GB RAM</span><span class="model">base</span><span class="q2">Puede fallar en nombres raros</span></div>
+            <div class="tier reveal" style="--w:22%"><span class="hw">Menos RAM</span><span class="model">tiny</span><span class="q2">Se recomienda usar Groq</span></div>
+          </div>
+          <p class="note">Los límites de RAM y núcleos son una estimación inicial que se ajustará con las pruebas. Si la gráfica no se puede usar, el programa pasa solo al procesador para no dejar de funcionar.</p>
+          <div class="shots">
+            <button class="shot" data-cap="Detección de los componentes del equipo"><img src="img/p4-codigo-1.png" alt="Código detección del equipo" loading="lazy"></button>
+            <button class="shot" data-cap="Elección del modelo y carga con plan B"><img src="img/p4-codigo-2.png" alt="Código elección del modelo" loading="lazy"></button>
+            <button class="shot" data-cap="Transcripción"><img src="img/p4-codigo-3.png" alt="Código transcripción" loading="lazy"></button>
+            <button class="shot" data-cap="Instalación de faster-whisper"><img src="img/p4-pip-resultado.png" alt="Librerías instaladas" loading="lazy"></button>
+          </div>
+          <div class="term">
+            <div class="term-bar"><i></i><i></i><i></i><span>cmd · (.venv)</span><button data-copy>Copiar</button></div>
+<pre><span class="p">&gt;</span> python transcripcion_local.py
+Equipo: gráfica NVIDIA=no, RAM=15.8 GB, núcleos=6
+Modelo elegido: base en cpu. Calidad inferior a Groq.
+Texto: Barney, abre Spotify.
+Carga del modelo: 1.50 segundos
+Transcripción: 0.62 segundos</pre>
+          </div>
+          <p>La carga del modelo solo ocurre una vez, al abrir la aplicación. La transcripción ocurre en cada orden.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 04 RESULTADOS ================= -->
+  <section id="resultados">
+    <div class="wrap">
+      <div class="head reveal">
+        <span class="label dot">04 — Resultados</span>
+        <div>
+          <h2>Los primeros <em>números</em></h2>
+          <p>Mismo audio de 2 segundos y misma pista en los dos motores. Equipo de pruebas sin gráfica NVIDIA, con 15,8 GB de RAM y 6 núcleos.</p>
+        </div>
       </div>
 
-      <!-- Paso 4 -->
-      <div class="step" id="paso4">
-        <div class="step-head"><div class="num">4</div><h3>Transcripción local adaptada al equipo</h3></div>
-        <p>Con Groq funcionando, hice la primera versión de la segunda opción: transcribir <strong>en el propio ordenador</strong>, sin internet, con <code>faster-whisper</code>, una versión optimizada de Whisper que funciona en el procesador sin necesitar tarjeta gráfica.</p>
-        <pre>pip install faster-whisper psutil</pre>
-        <figure><a href="img/p4-pip.png" target="_blank"><img src="img/p4-pip.png" alt="Instalación de faster-whisper y psutil" loading="lazy"></a></figure>
-        <figure><a href="img/p4-pip-resultado.png" target="_blank"><img src="img/p4-pip-resultado.png" alt="Librerías instaladas" loading="lazy"></a></figure>
-        <p>Como cada usuario tiene un ordenador distinto, el script <code>transcripcion_local.py</code> revisa primero los componentes y elige el modelo más grande que el equipo puede mover en un tiempo razonable:</p>
-        <table>
-          <tr><th>Equipo detectado</th><th>Modelo</th><th>Aviso al usuario</th></tr>
-          <tr><td>Gráfica NVIDIA</td><td><code>large-v3-turbo</code> en la gráfica</td><td>Calidad similar a Groq (mismo modelo)</td></tr>
-          <tr><td>Sin gráfica, ≥ 15 GB de RAM y ≥ 8 núcleos</td><td><code>small</code></td><td>Calidad algo inferior a Groq</td></tr>
-          <tr><td>Sin gráfica, ≥ 7,5 GB de RAM</td><td><code>base</code></td><td>Puede fallar en nombres poco comunes</td></tr>
-          <tr><td>Menos RAM</td><td><code>tiny</code></td><td>Se recomienda usar Groq</td></tr>
-        </table>
-        <div class="callout warn">Los límites de RAM y núcleos son una <strong>estimación inicial</strong>; se ajustarán con los resultados de las pruebas. Si la gráfica no se puede usar, el programa pasa automáticamente al procesador para no dejar de funcionar.</div>
-        <figure><a href="img/p4-codigo-1.png" target="_blank"><img src="img/p4-codigo-1.png" alt="Código: detección del equipo" loading="lazy"></a><figcaption>Detección de los componentes: gráfica NVIDIA, RAM y núcleos.</figcaption></figure>
-        <figure><a href="img/p4-codigo-2.png" target="_blank"><img src="img/p4-codigo-2.png" alt="Código: elección del modelo" loading="lazy"></a><figcaption>Elección del modelo según el equipo y carga con plan B.</figcaption></figure>
-        <figure><a href="img/p4-codigo-3.png" target="_blank"><img src="img/p4-codigo-3.png" alt="Código: transcripción" loading="lazy"></a></figure>
-        <figure><a href="img/p4-codigo-4.png" target="_blank"><img src="img/p4-codigo-4.png" alt="Código: mostrar tiempos" loading="lazy"></a></figure>
-        <p>La primera ejecución descarga el modelo elegido; a partir de la segunda ya transcribe directamente. Se miden por separado la <strong>carga del modelo</strong> (solo ocurre al abrir la aplicación) y la <strong>transcripción</strong> (ocurre en cada orden).</p>
-        <figure><a href="img/p4-resultado.png" target="_blank"><img src="img/p4-resultado.png" alt="Resultado local: base en cpu, Barney, abre Spotify, 0.62 segundos" loading="lazy"></a></figure>
-      </div>
-    </section>
-
-    <!-- ================= RESULTADOS ================= -->
-    <section id="resultados">
-      <div class="kicker">Primeros datos</div>
-      <h2>Resultados</h2>
-      <p>Mismo audio (<em>"Barney, abre Spotify"</em>, 2 segundos) y misma pista en los dos motores. Equipo de pruebas: sin gráfica NVIDIA, 15,8 GB de RAM y 6 núcleos.</p>
-      <table>
-        <tr><th>Motor</th><th>Texto obtenido</th><th>Transcripción</th></tr>
-        <tr><td><strong>Groq</strong><br><small>whisper-large-v3-turbo</small></td><td>"Bárney, abre Spotify."</td><td class="big">0,51 s</td></tr>
-        <tr><td><strong>Local</strong><br><small>base en procesador</small></td><td>"Barney, abre Spotify."</td><td class="big">0,62 s</td></tr>
-      </table>
-      <p>Ambos tiempos quedan muy por debajo de los 15 segundos que permite el requisito RC01 para todo el ciclo, así que hay margen de sobra para que Claude ejecute la orden y Barney responda. La carga del modelo local tarda 1,50 s, pero solo una vez al abrir la aplicación.</p>
-      <div class="callout">Con una orden corta y clara los dos motores dan un resultado muy parecido. Para comparar de verdad su precisión se hará una prueba con <strong>10 órdenes variadas y distintas voces</strong>, cuyos resultados se añadirán aquí.</div>
-    </section>
-
-    <!-- ================= PROBLEMAS ================= -->
-    <section id="problemas">
-      <div class="kicker">Lo que salió mal</div>
-      <h2>Problemas resueltos</h2>
-
-      <details>
-        <summary><span class="n">01</span> Ruta mal escrita al activar el entorno</summary>
-        <div class="body">
-          <div class="lbl">Problema</div><p>Al activar el entorno apareció "El sistema no puede encontrar la ruta especificada".</p>
-          <div class="lbl">Causa</div><p>Escribí <code>.env\Scripts\activate</code> en lugar de <code>.venv\Scripts\activate</code>.</p>
-          <div class="lbl">Solución</div><p>Escribir la ruta correcta.</p>
-          <figure><a href="img/e1-ruta.png" target="_blank"><img src="img/e1-ruta.png" alt="Error de ruta" loading="lazy"></a></figure>
+      <div class="res-grid">
+        <div class="panel reveal" id="bars">
+          <span class="label">Tiempo de transcripción</span>
+          <div class="bar-row">
+            <div class="bar-top"><div><b>Groq</b><small>whisper-large-v3-turbo · nube</small></div><span class="v">0,51 s</span></div>
+            <div class="track"><div class="fill g" data-w="63.75"></div></div>
+            <div class="said">«Bárney, abre Spotify.»</div>
+          </div>
+          <div class="bar-row">
+            <div class="bar-top"><div><b>Local</b><small>base · procesador</small></div><span class="v">0,62 s</span></div>
+            <div class="track"><div class="fill l" data-w="77.5"></div></div>
+            <div class="said">«Barney, abre Spotify.»</div>
+          </div>
         </div>
-      </details>
-
-      <details>
-        <summary><span class="n">02</span> No había micrófono en el aula</summary>
-        <div class="body">
-          <div class="lbl">Problema</div><p>No podía grabar el audio de prueba con la Grabadora de Windows.</p>
-          <div class="lbl">Solución</div><p>Como el paso 3 solo necesita un archivo de audio, grabé la orden con el móvil por WhatsApp y la pasé al ordenador. Groq acepta los formatos habituales de móvil (ogg, m4a, mp3), así que no hizo falta convertirla.</p>
-        </div>
-      </details>
-
-      <details>
-        <summary><span class="n">03</span> <code>KeyError: 'GROQ_API_KEY'</code></summary>
-        <div class="body">
-          <div class="lbl">Problema</div><p>Al ejecutar el script de Groq, Python no encontraba la clave.</p>
-          <figure><a href="img/e3-keyerror.png" target="_blank"><img src="img/e3-keyerror.png" alt="KeyError GROQ_API_KEY" loading="lazy"></a></figure>
-          <div class="lbl">Causa</div><p>Había escrito el contenido de <code>.env</code> y <code>.gitignore</code> pero no los había guardado: los dos archivos pesaban 0 bytes.</p>
-          <figure><a href="img/e3-cero-bytes.png" target="_blank"><img src="img/e3-cero-bytes.png" alt=".env y .gitignore con 0 KB" loading="lazy"></a></figure>
-          <div class="lbl">Solución</div><p>Abrirlos con <code>notepad .env</code> y <code>notepad .gitignore</code>, escribir el contenido y guardar. Lo comprobé con <code>dir /a</code>.</p>
-        </div>
-      </details>
-
-      <details>
-        <summary><span class="n">04</span> El equipo de 16 GB aparecía con 15,8 GB</summary>
-        <div class="body">
-          <div class="lbl">Problema</div><p>El script detectaba 15,8 GB de RAM en un equipo de 16 GB, porque Windows reserva parte de la memoria. Con el límite de 16 GB que había puesto, ningún equipo de 16 GB llegaría nunca al modelo correspondiente.</p>
-          <figure><a href="img/e4-ram.png" target="_blank"><img src="img/e4-ram.png" alt="Equipo detectado con 15.8 GB" loading="lazy"></a></figure>
-          <div class="lbl">Solución</div><p>Bajar los límites a 15 GB y 7,5 GB para tener en cuenta esa diferencia. En el equipo de pruebas sigue eligiendo <code>base</code>, porque tiene 6 núcleos y para <code>small</code> se piden 8.</p>
-        </div>
-      </details>
-
-      <details>
-        <summary><span class="n">05</span> Incompatibilidad entre faster-whisper y PyAV</summary>
-        <div class="body">
-          <div class="lbl">Problema</div><p>Al transcribir en local apareció <code>TypeError: open() got an unexpected keyword argument 'metadata_errors'</code>.</p>
-          <figure><a href="img/e5-pyav-error.png" target="_blank"><img src="img/e5-pyav-error.png" alt="TypeError metadata_errors" loading="lazy"></a></figure>
-          <div class="lbl">Causa</div><p>faster-whisper usa la librería PyAV para leer el audio. pip instaló automáticamente la versión más reciente (19.0.2), que elimina una opción que faster-whisper todavía usa: una incompatibilidad entre versiones de dos librerías.</p>
-          <div class="lbl">Solución</div><p>Instalar una versión anterior con <code>pip install "av&lt;19"</code> (se instaló la 18.1.1). Para que no vuelva a pasar en otro equipo, las versiones que funcionan quedan fijadas en <code>requirements.txt</code>.</p>
-          <figure><a href="img/e5-pyav-solucion.png" target="_blank"><img src="img/e5-pyav-solucion.png" alt="Instalación de av 18.1.1" loading="lazy"></a></figure>
-        </div>
-      </details>
-    </section>
-
-    <!-- ================= PRUEBA ================= -->
-    <section id="prueba">
-      <div class="kicker">Demostración</div>
-      <h2>Pruébalo</h2>
-      <p>Pulsa el botón, di una orden para Barney y comprueba el texto y el tiempo con cada motor.</p>
-      <div class="try">
-        <div class="tcard g">
-          <span class="badge">Próximamente</span>
-          <h4>Groq · API</h4>
-          <p style="color:var(--muted);font-size:15px">whisper-large-v3-turbo en la nube. Opción por defecto.</p>
-          <button class="mic" disabled>🎙 Mantén pulsado para hablar</button>
-          <div class="out">Texto: —<br>Tiempo: —</div>
-        </div>
-        <div class="tcard l">
-          <span class="badge">Próximamente</span>
-          <h4>Local · faster-whisper</h4>
-          <p style="color:var(--muted);font-size:15px">Se ejecuta en el ordenador, con el modelo adaptado al equipo.</p>
-          <button class="mic" disabled>🎙 Mantén pulsado para hablar</button>
-          <div class="out">Texto: —<br>Tiempo: —</div>
+        <div class="panel budget reveal d1">
+          <span class="label">Margen dentro del requisito RC01</span>
+          <div class="big gtext">3,4 %</div>
+          <p>de los 15 segundos que puede durar todo el ciclo. El resto queda libre para que Claude ejecute la orden y Barney responda.</p>
+          <div class="cycle"><i id="cycle"></i></div>
+          <div class="cycle-l"><span>0 s</span><span>15 s</span></div>
         </div>
       </div>
-      <div class="callout">Esta sección se activará cuando esté hecha la grabación directa desde el micrófono.</div>
-    </section>
+      <div class="box main res-note reveal">
+        <span class="label">Siguiente prueba</span>
+        <p>Con una orden corta y clara los dos motores dan un resultado muy parecido. Para comparar de verdad su precisión se hará una prueba con <strong>10 órdenes variadas y distintas voces</strong>, cuyos resultados se añadirán aquí.</p>
+      </div>
+    </div>
+  </section>
 
-    <!-- ================= CÓDIGO ================= -->
-    <section id="codigo">
-      <div class="kicker">Archivos</div>
-      <h2>Código</h2>
-      <p>Todos los scripts están comentados línea a línea. La clave de Groq no está en ningún archivo: cada persona debe crear su propio <code>.env</code>.</p>
+  <!-- ================= 05 PROBLEMAS ================= -->
+  <section id="problemas">
+    <div class="wrap">
+      <div class="head reveal">
+        <span class="label dot">05 — Problemas resueltos</span>
+        <div>
+          <h2>Lo que salió mal <em>y cómo se arregló</em></h2>
+          <p>Cada error quedó documentado con su causa y su solución.</p>
+        </div>
+      </div>
+
+      <div class="bugs reveal">
+        <details>
+          <summary><span class="n">01</span><span class="t">Ruta mal escrita al activar el entorno</span><span class="pill2">Resuelto</span></summary>
+          <div class="bug-body">
+            <div class="pcs">
+              <div class="pc a"><span class="label">Problema</span>"El sistema no puede encontrar la ruta especificada".</div>
+              <div class="pc b"><span class="label">Causa</span>Escribí <code>.env\Scripts\activate</code> en lugar de <code>.venv\Scripts\activate</code>.</div>
+              <div class="pc c"><span class="label">Solución</span>Escribir la ruta correcta.</div>
+            </div>
+            <div class="shots one" style="max-width:520px"><button class="shot" data-cap="Error de ruta"><img src="img/e1-ruta.png" alt="Error de ruta" loading="lazy"></button></div>
+          </div>
+        </details>
+        <details>
+          <summary><span class="n">02</span><span class="t">No había micrófono en el aula</span><span class="pill2">Resuelto</span></summary>
+          <div class="bug-body">
+            <div class="pcs">
+              <div class="pc a"><span class="label">Problema</span>No podía grabar el audio de prueba con la Grabadora de Windows.</div>
+              <div class="pc b"><span class="label">Causa</span>El paso 3 solo necesita un archivo de audio, no grabar en directo.</div>
+              <div class="pc c"><span class="label">Solución</span>Grabar con el móvil por WhatsApp. Groq acepta ogg, m4a y mp3 sin convertir.</div>
+            </div>
+          </div>
+        </details>
+        <details>
+          <summary><span class="n">03</span><span class="t"><code>KeyError: 'GROQ_API_KEY'</code></span><span class="pill2">Resuelto</span></summary>
+          <div class="bug-body">
+            <div class="pcs">
+              <div class="pc a"><span class="label">Problema</span>Python no encontraba la clave de Groq.</div>
+              <div class="pc b"><span class="label">Causa</span><code>.env</code> y <code>.gitignore</code> no se habían guardado: pesaban 0 bytes.</div>
+              <div class="pc c"><span class="label">Solución</span>Abrirlos con <code>notepad</code>, escribir el contenido, guardar y comprobar con <code>dir /a</code>.</div>
+            </div>
+            <div class="shots">
+              <button class="shot" data-cap="KeyError al ejecutar el script"><img src="img/e3-keyerror.png" alt="KeyError" loading="lazy"></button>
+              <button class="shot" data-cap=".env y .gitignore con 0 KB"><img src="img/e3-cero-bytes.png" alt="Archivos vacíos" loading="lazy"></button>
+            </div>
+          </div>
+        </details>
+        <details>
+          <summary><span class="n">04</span><span class="t">16 GB de RAM que aparecen como 15,8</span><span class="pill2">Resuelto</span></summary>
+          <div class="bug-body">
+            <div class="pcs">
+              <div class="pc a"><span class="label">Problema</span>Un equipo de 16 GB nunca llegaría al modelo que le corresponde.</div>
+              <div class="pc b"><span class="label">Causa</span>Windows reserva parte de la memoria y el script detecta 15,8 GB.</div>
+              <div class="pc c"><span class="label">Solución</span>Bajar los límites a 15 GB y 7,5 GB. Con 6 núcleos, el equipo de pruebas sigue en <code>base</code>.</div>
+            </div>
+            <div class="shots one"><button class="shot" data-cap="Equipo detectado con 15,8 GB"><img src="img/e4-ram.png" alt="RAM detectada" loading="lazy"></button></div>
+          </div>
+        </details>
+        <details>
+          <summary><span class="n">05</span><span class="t">Choque de versiones entre faster-whisper y PyAV</span><span class="pill2">Resuelto</span></summary>
+          <div class="bug-body">
+            <div class="pcs">
+              <div class="pc a"><span class="label">Problema</span><code>TypeError: … 'metadata_errors'</code> al leer el audio.</div>
+              <div class="pc b"><span class="label">Causa</span>pip instaló PyAV 19.0.2, que elimina una opción que faster-whisper todavía usa.</div>
+              <div class="pc c"><span class="label">Solución</span><code>pip install "av&lt;19"</code> (instala la 18.1.1) y fijar las versiones en <code>requirements.txt</code>.</div>
+            </div>
+            <div class="shots">
+              <button class="shot" data-cap="Error de incompatibilidad"><img src="img/e5-pyav-error.png" alt="TypeError PyAV" loading="lazy"></button>
+              <button class="shot" data-cap="Instalación de PyAV 18.1.1"><img src="img/e5-pyav-solucion.png" alt="Solución PyAV" loading="lazy"></button>
+            </div>
+          </div>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 06 PRUÉBALO ================= -->
+  <section id="prueba">
+    <div class="wrap">
+      <div class="lab reveal">
+        <div class="lab-in">
+          <div>
+            <span class="soon">● Próximamente</span>
+            <h3>Habla con Barney <em style="color:var(--soft)">desde aquí</em></h3>
+            <p>Mantén pulsado el botón, di una orden y compara el texto y el tiempo con cada motor. Se activará cuando esté lista la grabación directa desde el micrófono.</p>
+            <div class="switch" id="trySwitch" style="margin-bottom:18px">
+              <span class="pill"></span>
+              <button class="on" data-e="groq">Groq</button>
+              <button data-e="local">Local</button>
+            </div>
+            <div class="out" id="tryOut">Motor: <b>Groq · whisper-large-v3-turbo</b><br>Texto: —<br>Tiempo: —</div>
+          </div>
+          <div class="mic-zone">
+            <button class="mic" disabled aria-label="Grabar (no disponible todavía)">
+              <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+            </button>
+            <small>Mantén pulsado para hablar</small>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 07 CÓDIGO ================= -->
+  <section id="codigo">
+    <div class="wrap">
+      <div class="head reveal">
+        <span class="label dot">07 — Código</span>
+        <div>
+          <h2>Todo el código, <em>comentado</em></h2>
+          <p>Cada línea lleva un comentario que explica lo que hace. La clave de Groq no está en ningún archivo: cada persona crea su propio <code>.env</code>.</p>
+        </div>
+      </div>
       <div class="files">
-        <a class="file" href="codigo/transcripcion.py"><b>transcripcion.py</b><span>Paso 3 · Transcripción con Groq</span></a>
-        <a class="file" href="codigo/transcripcion_local.py"><b>transcripcion_local.py</b><span>Paso 4 · Transcripción local adaptada al equipo</span></a>
-        <a class="file" href="codigo/requirements.txt"><b>requirements.txt</b><span>Librerías y versiones probadas</span></a>
+        <a class="file reveal" href="codigo/transcripcion.py"><span class="ext">.py</span><b>transcripcion.py</b><span>Transcripción con Groq</span><em>Descargar →</em></a>
+        <a class="file reveal d1" href="codigo/transcripcion_local.py"><span class="ext">.py</span><b>transcripcion_local.py</b><span>Transcripción local adaptada al equipo</span><em>Descargar →</em></a>
+        <a class="file reveal d2" href="codigo/requirements.txt"><span class="ext">.txt</span><b>requirements.txt</b><span>Librerías y versiones probadas</span><em>Descargar →</em></a>
       </div>
-      <p style="margin-top:18px">Para instalar todo de una vez en otro equipo:</p>
-      <pre>py -m venv .venv
-.venv\Scripts\activate
-pip install -r codigo\requirements.txt</pre>
-    </section>
+      <div class="term reveal" style="max-width:none">
+        <div class="term-bar"><i></i><i></i><i></i><span>Instalar en otro equipo</span><button data-copy>Copiar</button></div>
+<pre><span class="p">&gt;</span> py -m venv .venv
+<span class="p">&gt;</span> .venv\Scripts\activate
+<span class="p">&gt;</span> pip install -r codigo\requirements.txt</pre>
+      </div>
+    </div>
+  </section>
 
-  </main>
-</div>
+  <section class="end">
+    <div class="wrap reveal">
+      <img src="logo.png" alt="">
+      <h2>Lo siguiente: <em>el micrófono en directo</em></h2>
+      <p>Grabar desde el ordenador, pulsar para hablar y conectar la transcripción con la aplicación de Barney.</p>
+      <a href="https://barneymodular-byte.github.io/BarneyWeb/" class="btn">Volver a la web de Barney</a>
+    </div>
+  </section>
+</main>
 
-<footer>Barney · Proyecto Intermodular 2º SMR · Módulo de voz por Ismael Estévez</footer>
+<footer><div class="wrap">
+  <span>© 2026 Barney · Módulo de voz por Ismael Estévez</span>
+  <span>Proyecto intermodular · 2º SMR</span>
+</div></footer>
 
+<div class="lightbox" id="lb"><div><img id="lbImg" alt=""><p id="lbCap"></p></div></div>
+
+<script>
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// Ondas de la tarjeta de voz
+const wave = document.getElementById('wave');
+for (let i = 0; i < 34; i++) {
+  const s = document.createElement('span');
+  const h = 25 + Math.round(Math.abs(Math.sin(i * .55)) * 60 + Math.random() * 15);
+  s.style.setProperty('--h', h + '%');
+  s.style.animationDelay = (i * 0.045) + 's';
+  s.style.animationDuration = (0.8 + Math.random() * 0.6) + 's';
+  wave.appendChild(s);
+}
+
+// Texto que se escribe solo
+const frases = ['Barney, abre Spotify.', 'Crea una carpeta llamada Proyectos.', 'Abre el navegador y el bloc de notas.', 'Busca las noticias de hoy.'];
+const typed = document.getElementById('typed'), voice = document.getElementById('voice'), ms = document.getElementById('ms');
+let fi = 0;
+async function escribir() {
+  if (reduce) { typed.textContent = frases[0]; return; }
+  while (true) {
+    voice.classList.remove('quiet'); typed.textContent = ''; ms.textContent = 'transcribiendo…';
+    await new Promise(r => setTimeout(r, 1600));
+    voice.classList.add('quiet');
+    const f = frases[fi];
+    for (let i = 1; i <= f.length; i++) { typed.textContent = f.slice(0, i); await new Promise(r => setTimeout(r, 38)); }
+    ms.textContent = 'listo ✓';
+    await new Promise(r => setTimeout(r, 2200));
+    fi = (fi + 1) % frases.length;
+  }
+}
+escribir();
+
+// Aparición al hacer scroll + contadores + barras
+const io = new IntersectionObserver(es => es.forEach(e => {
+  if (!e.isIntersecting) return;
+  const el = e.target; el.classList.add('in'); io.unobserve(el);
+  el.querySelectorAll('.count').forEach(contar);
+  el.querySelectorAll('.fill').forEach(f => f.style.width = f.dataset.w + '%');
+  if (el.classList.contains('budget')) document.getElementById('cycle').style.width = '3.4%';
+}), { threshold: .15 });
+document.querySelectorAll('.reveal, .step').forEach(el => io.observe(el));
+
+function contar(c) {
+  const to = parseFloat(c.dataset.to), dec = +(c.dataset.dec || 0), t0 = performance.now(), dur = reduce ? 0 : 1300;
+  const fmt = v => v.toFixed(dec).replace('.', ',');
+  (function tick(t) {
+    const p = dur ? Math.min((t - t0) / dur, 1) : 1;
+    c.textContent = fmt(to * (1 - Math.pow(1 - p, 3)));
+    if (p < 1) requestAnimationFrame(tick);
+  })(t0);
+}
+
+// Barra de progreso y línea de tiempo
+const prog = document.getElementById('progress'), tl = document.getElementById('timeline'), fill = document.getElementById('tlFill');
+function onScroll() {
+  const h = document.documentElement;
+  prog.style.width = (h.scrollTop / (h.scrollHeight - h.clientHeight) * 100) + '%';
+  const r = tl.getBoundingClientRect(), mid = innerHeight * .6;
+  fill.style.height = Math.max(0, Math.min(1, (mid - r.top) / r.height)) * 100 + '%';
+}
+addEventListener('scroll', onScroll, { passive: true }); onScroll();
+
+// Interruptores Groq / Local
+const motores = {
+  groq:  { h: 'Groq · whisper-large-v3-turbo', p: 'El audio viaja a los servidores de Groq y vuelve como texto. Igual de rápido en cualquier equipo.', t: 'Nube · API',
+           f: ['Internet', '≈ 0,04 $ / hora de audio', 'La voz sale del equipo'], c1: '#22d3ee', c2: '#4f7cff' },
+  local: { h: 'faster-whisper · en tu equipo', p: 'El modelo se ejecuta en tu ordenador. Barney elige su tamaño según tu gráfica, RAM y procesador.', t: 'Local · sin conexión',
+           f: ['Nada más que el equipo', 'Gratis', 'La voz no sale del equipo'], c1: '#4f7cff', c2: '#9b7bff' }
+};
+function prepararSwitch(sw, alCambiar) {
+  const pill = sw.querySelector('.pill'), bs = sw.querySelectorAll('button');
+  const mover = b => { pill.style.width = b.offsetWidth + 'px'; pill.style.transform = `translateX(${b.offsetLeft - 4}px)`; };
+  bs.forEach(b => b.onclick = () => { bs.forEach(x => x.classList.remove('on')); b.classList.add('on'); mover(b); alCambiar(b.dataset.e); });
+  const ini = () => mover(sw.querySelector('button.on')); ini(); addEventListener('resize', ini);
+  document.fonts && document.fonts.ready.then(ini);
+}
+const engText = document.getElementById('engText'), engNode = document.getElementById('engNode');
+prepararSwitch(document.getElementById('engSwitch'), e => {
+  const m = motores[e]; engText.style.opacity = 0;
+  setTimeout(() => {
+    engText.innerHTML = `<h3>${m.h}</h3><p>${m.p}</p><span class="tagline">${m.t}</span>`;
+    ['f1', 'f2', 'f3'].forEach((id, i) => document.getElementById(id).textContent = m.f[i]);
+    engNode.style.setProperty('--c1', m.c1); engNode.style.setProperty('--c2', m.c2);
+    engText.style.opacity = 1;
+  }, 220);
+});
+engNode.style.setProperty('--c1', motores.groq.c1); engNode.style.setProperty('--c2', motores.groq.c2);
+prepararSwitch(document.getElementById('trySwitch'), e => {
+  document.getElementById('tryOut').innerHTML = `Motor: <b>${e === 'groq' ? 'Groq · whisper-large-v3-turbo' : 'Local · modelo según tu equipo'}</b><br>Texto: —<br>Tiempo: —`;
+});
+
+// Copiar comandos
+document.querySelectorAll('[data-copy]').forEach(b => b.onclick = () => {
+  const txt = b.closest('.term').querySelector('pre').innerText.split('\n').filter(l => l.startsWith('>')).map(l => l.slice(2)).join('\n');
+  navigator.clipboard && navigator.clipboard.writeText(txt).then(() => { b.textContent = 'Copiado ✓'; setTimeout(() => b.textContent = 'Copiar', 1500); });
+});
+
+// Visor de capturas
+const lb = document.getElementById('lb'), lbImg = document.getElementById('lbImg'), lbCap = document.getElementById('lbCap');
+document.querySelectorAll('.shot').forEach(s => s.onclick = () => {
+  const img = s.querySelector('img'); lbImg.src = img.src; lbImg.alt = img.alt; lbCap.textContent = s.dataset.cap || ''; lb.classList.add('on');
+});
+lb.onclick = () => lb.classList.remove('on');
+addEventListener('keydown', e => { if (e.key === 'Escape') lb.classList.remove('on'); });
+
+// Marca la sección actual en el menú
+const links = [...document.querySelectorAll('.nav nav a[href^="#"]')];
+const so = new IntersectionObserver(es => es.forEach(e => {
+  if (e.isIntersecting) links.forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + e.target.id));
+}), { rootMargin: '-45% 0px -50% 0px' });
+links.forEach(a => { const s = document.querySelector(a.getAttribute('href')); s && so.observe(s); });
+</script>
 </body>
 </html>
