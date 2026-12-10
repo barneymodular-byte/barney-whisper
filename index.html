@@ -330,7 +330,7 @@ body.map .scene .tag{opacity:1}
 .out b{color:var(--pale);font-weight:400}
 
 .fan{position:relative;height:330px;margin-top:60px}
-.fcard{all:unset;position:absolute;left:50%;top:0;width:330px;margin-left:-165px;border-radius:26px;padding:34px;border:1px solid var(--line2);background:#0e0e14;cursor:pointer;
+.fcard{all:unset;box-sizing:border-box;position:absolute;left:50%;top:0;width:330px;margin-left:-165px;border-radius:26px;padding:34px;border:1px solid var(--line2);background:#0e0e14;cursor:pointer;
   box-shadow:0 40px 80px -30px rgba(0,0,0,.9);transition:transform 1.2s cubic-bezier(.2,.8,.2,1),border-color .3s;text-align:left}
 .fcard:nth-child(1){transform:rotate(-9deg) translateX(-24px)}
 .fcard:nth-child(2){transform:rotate(-3deg) translateX(-8px);z-index:2}
@@ -341,7 +341,7 @@ body.map .scene .tag{opacity:1}
 .fan.on .fcard:nth-child(3){transform:translateX(185px) translateY(-14px) rotate(1deg)}
 .fan.on .fcard:nth-child(4){transform:translateX(555px) rotate(3deg)}
 .fcard:hover{border-color:rgba(79,124,255,.7)}
-.fcard.srv{border-color:rgba(90,209,196,.5)}
+.fcard.fsrv{border-color:rgba(90,209,196,.5)}
 .fcard .ext{display:inline-grid;place-items:center;width:58px;height:58px;border-radius:16px;font:500 16px var(--mono);background:var(--grad);color:#fff;margin-bottom:22px}
 .fcard b{display:block;font:500 22px var(--mono)}
 .fcard span{display:block;color:var(--muted);font-size:18px;margin-top:8px}
@@ -759,21 +759,21 @@ kbd{font:500 12px var(--mono);border:1px solid var(--line2);border-radius:6px;pa
       <span class="micst" id="micSt">Clic para hablar</span>
     </div>
   </div>
-  <div class="help hide" id="help">Para probarlo, abre una terminal en la carpeta <code>barney-voz</code>, activa el entorno con <code>.venv\Scripts\activate</code> y ejecuta <code>python servidor.py</code>. Esta escena lo detecta sola.</div>
+  <div class="help hide" id="help">Para probarlo, arranca el servidor de voz de Barney (<code>iniciar.bat</code> o <code>python servidor.py</code>) en este ordenador. Esta escena lo detecta sola.</div>
 </section>
 
 <!-- ========== 7 · CÓDIGO ========== -->
 <section class="scene center" data-pos="9,7" data-title="Código" data-aura="20%,20%,rgba(79,124,255,.22),80%,80%,rgba(155,123,255,.2)">
   <span class="chap fx-blur" data-b="0">Capítulo 6 · El código</span>
-  <h2 class="h2 mt1 fx-up" data-b="0" style="--d:.1s">Todo el código, <em>comentado</em></h2>
+  <h2 class="h2 mt1 fx-up" data-b="0" style="--d:.1s">El código, <em>dentro de Barney</em></h2>
   <div class="fan fx-up" data-b="0" style="--d:.3s;width:100%" id="fan">
-    <a class="fcard" href="codigo/transcripcion.py" target="_blank"><span class="ext">.py</span><b>transcripcion.py</b><span>Transcripción con Groq</span><em>Abrir →</em></a>
-    <a class="fcard" href="codigo/transcripcion_local.py" target="_blank"><span class="ext">.py</span><b>transcripcion_local.py</b><span>Transcripción local según el equipo</span><em>Abrir →</em></a>
-    <a class="fcard srv" href="codigo/servidor.py" target="_blank"><span class="ext">.py</span><b>servidor.py</b><span>Une la web con Groq y el modelo local</span><em>Abrir →</em></a>
-    <a class="fcard" href="codigo/requirements.txt" target="_blank"><span class="ext">.txt</span><b>requirements.txt</b><span>Librerías y versiones probadas</span><em>Abrir →</em></a>
+    <div class="fcard"><span class="ext">.py</span><b>transcripcion.py</b><span>Transcripción con Groq</span><em>Incluido en la app de Barney</em></div>
+    <div class="fcard"><span class="ext">.py</span><b>transcripcion_local.py</b><span>Transcripción local según el equipo</span><em>Incluido en la app de Barney</em></div>
+    <div class="fcard fsrv"><span class="ext">.py</span><b>servidor.py</b><span>Une la web con Groq y el modelo local</span><em>Incluido en la app de Barney</em></div>
+    <div class="fcard"><span class="ext">.txt</span><b>requirements.txt</b><span>Librerías y versiones probadas</span><em>Incluido en la app de Barney</em></div>
   </div>
-  <div class="term fx-tilt" data-b="2" style="text-align:left;max-width:900px"><div class="tbar"><i></i><i></i><i></i><span>Instalar en otro equipo</span></div>
-    <pre data-type='[["c","py -m venv .venv"],["c",".venv\\Scripts\\activate"],["c","pip install -r requirements.txt"],["c","python servidor.py"],["ok","Escuchando en http://localhost:8765"]]'></pre></div>
+  <div class="term fx-tilt" data-b="2" style="text-align:left;max-width:900px"><div class="tbar"><i></i><i></i><i></i><span>Arrancar el servidor de voz</span></div>
+    <pre data-type='[["c","iniciar.bat"],["o","Groq: listo · Local: large-v3-turbo"],["ok","Escuchando en http://localhost:8765"]]'></pre></div>
 </section>
 
 <!-- ========== CIERRE ========== -->
