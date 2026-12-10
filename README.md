@@ -18,14 +18,19 @@ Web: https://barneymodular-byte.github.io/barney-whisper/
 
 La escena «Pruébalo en directo» graba con el micrófono y envía el audio a `servidor.py`, que se ejecuta en el propio ordenador y transcribe con Groq o con el modelo local. La clave de Groq nunca sale del ordenador.
 
+**Forma rápida (cualquier ordenador con Windows):** abre la carpeta `codigo` y haz doble clic en `iniciar.bat`. La primera vez crea el entorno, instala las librerías y pide la clave de Groq; las siguientes veces arranca el servidor directamente. Deja la ventana abierta mientras se presenta.
+
+**Forma manual:**
+
 ```bat
-cd barney-voz
+cd codigo
+py -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
 python servidor.py
 ```
 
-`servidor.py` debe estar en la misma carpeta que el archivo `.env` con `GROQ_API_KEY=...`. Deja la ventana abierta mientras se presenta.
+`servidor.py` debe estar en la misma carpeta que el archivo `.env` con `GROQ_API_KEY=...`.
 
 ## Contenido
 
@@ -36,5 +41,6 @@ python servidor.py
 | `codigo/transcripcion_local.py` | Transcripción local adaptada al equipo |
 | `codigo/servidor.py` | Servidor que une la web con Groq y el modelo local |
 | `codigo/requirements.txt` | Librerías y versiones probadas |
+| `codigo/iniciar.bat` | Instala y arranca el servidor con doble clic |
 
 Responsable: Ismael Estévez
